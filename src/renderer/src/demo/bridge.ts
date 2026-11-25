@@ -13,6 +13,7 @@
  * new copy, opened by the update), `failed=1` (the swap failed: the old copy opened, it says nothing).
  */
 import type { AppState, AwgApi, LogEntry, UpdateState } from '@shared/types'
+import type { ConfigResult } from '@shared/configBundle'
 import { UI_DEFAULTS, type UiSettings } from '@shared/uiSettings'
 
 const query = new URLSearchParams(location.search)
@@ -120,6 +121,88 @@ const setUpdate = (next: UpdateState): void => {
 let ui: UiSettings = { ...UI_DEFAULTS, notificationsAsked: true }
 const noop = (): (() => void) => () => undefined
 const logs: LogEntry[] = []
+
+// ——— «Настройки → Конфигурация» ———
+
+/**
+ * The settings file this demo plays: the keys the application keeps, so the editor reads like the real
+ * one. The sets beside it are the settings taken at other moments; «Экспорт» writes the whole thing.
+ */
+const configBasics = (): Record<string, unknown> => ({
+  ...UI_DEFAULTS,
+  notificationsAsked: true,
+  diagnostics: false,
+  interfaceModeChosen: false,
+  lastTunnelId: 'nl',
+  dismissedNotices: ['beta'],
+  notifiedNotices: ['beta'],
+  notifiedUpdate: null
+})
+let configSettings: Record<string, unknown> = configBasics()
+const day = 86_400_000
+let configSets: { name: string; savedAt: number; settings: Record<string, unknown> }[] = [
+  { name: 'Домашний', savedAt: Date.now() - 2 * day, settings: { ...configBasics(), recheckSec: 30 } },
+  { name: 'Работа', savedAt: Date.now() - 9 * day, settings: { ...configBasics(), recheckSec: 300, navBlurOn: false } },
+  { name: 'Поездки', savedAt: Date.now() - 41 * day, settings: { ...configBasics(), dnsCustom: ['9.9.9.9'] } },
+  {
+    name: 'Домашний — ноутбук, роутер и телевизор на даче',
+    savedAt: Date.now() - 6 * day,
+    settings: {
+      ...configBasics(),
+      routing: {
+        ...UI_DEFAULTS.routing,
+        mode: 'lists',
+        through: { sites: ['youtube.com', 'discord.com'], apps: [] },
+        bypass: { sites: ['ozon.ru', 'wildberries.ru'], apps: [] },
+        block: { sites: ['ads.example.net', 'tracker.example.org'] }
+      }
+    }
+  },
+  {
+    name: 'Гостевая сеть',
+    savedAt: Date.now() - 120 * day,
+    settings: {
+      ...configBasics(),
+      routing: { ...UI_DEFAULTS.routing, mode: 'lists', through: { sites: [], apps: [] }, bypass: { sites: [], apps: [] }, block: { sites: [] } }
+    }
+  },
+  { name: 'Учёба', savedAt: Date.now() - 15 * day, settings: { ...configBasics(), recheckSec: 900, dnsCustom: ['1.1.1.1'] } },
+  { name: 'Без блокировок', savedAt: Date.now() - 300 * day, settings: { ...configBasics(), routing: { ...UI_DEFAULTS.routing, mode: 'simple', simple: { kind: 'except', sites: ['speedtest.net'] } } } },
+  { name: 'Старый телефон', savedAt: Date.now() - 33 * day, settings: { ...configBasics(), navBlurOn: false, routing: { ...UI_DEFAULTS.routing, mode: 'simple', simple: { kind: 'only', sites: ['telegram.org'] } } } }
+]
+let configActive: string | null = 'Работа'
+const configJson = (): string => JSON.stringify(configSettings, null, 2)
+
+/** Where a broken text stopped, as a person counts: the same wording the main process uses. */
+function jsonPosition(text: string, message: string): { line: number; column: number } {
+  const explicit = /line (\d+) column (\d+)/i.exec(message)
+  if (explicit) return { line: Number(explicit[1]), column: Number(explicit[2]) }
+  const offset = /position (\d+)/i.exec(message)
+  if (!offset) return { line: 1, column: 1 }
+  const stop = Math.max(0, Math.min(text.length, Number(offset[1])))
+  let line = 1
+  let column = 1
+  for (let i = 0; i < stop; i++) {
+    if (text[i] === '\n') {
+      line += 1
+      column = 1
+    } else column += 1
+  }
+  return { line, column }
+}
+/** The demo's own «Применить»: reads like the real one, and names the place when the text does not parse. */
+function applyConfigText(json: string): ConfigResult {
+  try {
+    const parsed: unknown = JSON.parse(json)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { ok: false, error: 'Настройки должны быть объектом JSON' }
+    configSettings = parsed as Record<string, unknown>
+    configActive = null
+    return { ok: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    return { ok: false, error: 'Не удалось разобрать JSON — проверьте запятые и кавычки', ...jsonPosition(json, message) }
+  }
+}
 
 const api: AwgApi = {
   getState: async () => state,
@@ -259,6 +342,108 @@ const api: AwgApi = {
   }),
   getUiSettings: async () => ui,
   setUiSettings: async (patch) => (ui = { ...ui, ...patch }),
+  // «Настройки → Конфигурация»: the settings file, the sets beside it, and the one exported file.
+  // The set the rules in force came from, as the real main process keeps it: none while the sets are empty.
+  configActive: async () => (configSets.length ? configActive : null),
+  configState: async () => ({
+    json: configJson(),
+    profiles: configSets.map(({ name, savedAt, settings }) => ({ name, savedAt, json: JSON.stringify(settings.routing ?? {}, null, 2) })),
+    active: configActive
+  }),
+  applyConfigJson: async (json) => {
+    await wait(500)
+    return applyConfigText(json)
+  },
+  exportConfig: async () => {
+    await wait(600)
+    return { ok: true, path: '/Users/ivan/Documents/Резервные копии SenAWG/senawg-config-2026-11-22.json' }
+  },
+  importConfig: async () => {
+    await wait(700)
+    // A file from another computer: the settings come in, no set is behind them any more.
+    configSettings = { ...configSettings, recheckSec: 300, dnsCustom: ['9.9.9.9'] }
+    configActive = null
+    return { ok: true }
+  },
+  configLoadFile: async () => {
+    await wait(500)
+    // A file from another computer: its rules alone, as «Продвинутый» shows them — nothing is applied.
+    return {
+      ok: true,
+      text: JSON.stringify(
+        {
+          ...(configSettings.routing as Record<string, unknown>),
+          mode: 'lists',
+          through: { sites: ['youtube.com', 'discord.com'], apps: [] },
+          bypass: { sites: ['ozon.ru'], apps: [] },
+          block: { sites: [] }
+        },
+        null,
+        2
+      )
+    }
+  },
+  saveConfigProfile: async (name) => {
+    await wait(400)
+    const clean = name.trim()
+    if (!clean) return { ok: false, error: 'Введите имя набора' }
+    if (configSets.some((set) => set.name === clean)) return { ok: false, error: 'Набор с таким именем уже есть' }
+    configSets = [...configSets, { name: clean, savedAt: Date.now(), settings: { ...configSettings } }]
+    configActive = clean
+    return { ok: true }
+  },
+  applyConfigProfile: async (name) => {
+    await wait(500)
+    const set = configSets.find((item) => item.name === name.trim())
+    if (!set) return { ok: false, error: 'Набора с таким именем нет' }
+    configSettings = { ...set.settings }
+    configActive = set.name
+    return { ok: true }
+  },
+  // «Сохранить» in a set's editor: the rules replace the set's own, the name may change with them, and the set
+  // becomes the one in force. The refusals are the main process's, word for word.
+  configProfileSet: async (from, to, json) => {
+    await wait(450)
+    const clean = to.trim()
+    if (!clean) return { ok: false, error: 'Введите имя набора' }
+    if (clean.length > 40) return { ok: false, error: 'Имя набора длиннее 40 символов' }
+    const at = configSets.findIndex((item) => item.name === from.trim())
+    if (at < 0) return { ok: false, error: 'Набора с таким именем нет' }
+    if (clean !== configSets[at].name && configSets.some((item) => item.name === clean)) {
+      return { ok: false, error: 'Набор с таким именем уже есть' }
+    }
+    let routing: unknown
+    try {
+      routing = JSON.parse(json)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      return { ok: false, error: 'Не удалось разобрать JSON — проверьте запятые и кавычки', ...jsonPosition(json, message) }
+    }
+    if (!routing || typeof routing !== 'object' || Array.isArray(routing)) {
+      return { ok: false, error: 'Правила маршрутизации должны быть объектом JSON' }
+    }
+    configSettings = { ...configSettings, routing }
+    configSets = configSets.map((item, i) => (i === at ? { name: clean, savedAt: Date.now(), settings: { ...item.settings, routing } } : item))
+    configActive = clean
+    return { ok: true }
+  },
+  renameConfigProfile: async (from, to) => {
+    await wait(300)
+    const clean = to.trim()
+    if (!clean) return { ok: false, error: 'Введите имя набора' }
+    if (!configSets.some((item) => item.name === from)) return { ok: false, error: 'Набора с таким именем нет' }
+    if (clean !== from && configSets.some((item) => item.name === clean)) return { ok: false, error: 'Набор с таким именем уже есть' }
+    configSets = configSets.map((item) => (item.name === from ? { ...item, name: clean } : item))
+    if (configActive === from) configActive = clean
+    return { ok: true }
+  },
+  deleteConfigProfile: async (name) => {
+    await wait(300)
+    if (!configSets.some((item) => item.name === name)) return { ok: false, error: 'Набора с таким именем нет' }
+    configSets = configSets.filter((item) => item.name !== name)
+    if (configActive === name) configActive = null
+    return { ok: true }
+  },
   getLogs: async () => logs,
   clearLogs: async () => undefined,
   copyLogs: async () => undefined,

@@ -1,12 +1,39 @@
 import { VpnLinkError } from '../config/vpnLink'
 import { type ParsedTunnel, parseWgConfig } from '../config/wgConfig'
-import type { SenConfig, SenServerConfig } from './store'
+import type { SubscriptionBlock } from '../../shared/types'
+import type { SenConfig, SenLimits, SenServerConfig } from './store'
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const str = (v: unknown): v is string => typeof v === 'string'
 
 /** Values end up on lines of a .conf: a line break would let the server (or whoever forged it) add keys. */
 const clean = (v: string): boolean => !/[\r\n]/.test(v)
+
+const BLOCKS: readonly SubscriptionBlock[] = ['expired', 'traffic', 'manual', 'api']
+
+/**
+ * A count from the plan, or null: a value of the wrong shape is dropped rather than failing the config, so a bad
+ * limit can never break a key that otherwise works. Non-integers (NaN, Infinity, fractions) and negatives are
+ * not counts.
+ */
+const count = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null)
+
+/**
+ * The plan's end and traffic from an answer. `expires_at` is unix seconds on the wire and stays so here.
+ * Returns nothing when none of `expires_at` / `limit_bytes` / `blocked` is usable: `used_bytes` alone, or a block
+ * of nothing but unusable values, is not a plan — and a plain key's config must stay exactly what it was.
+ */
+function parseLimits(raw: Record<string, unknown>): SenLimits | undefined {
+  // `expires_at: 0` is what the wire says for a plan without an end date: a zero here is "no date", not
+  // 1970-01-01, which the window would show as expired years ago. It becomes null, as a missing date already is.
+  const expires = count(raw.expires_at)
+  const expiresAt = expires === 0 ? null : expires
+  const limitBytes = count(raw.limit_bytes)
+  const usedBytes = count(raw.used_bytes)
+  const blocked = BLOCKS.includes(raw.blocked as SubscriptionBlock) ? (raw.blocked as SubscriptionBlock) : null
+  if (expiresAt === null && limitBytes === null && blocked === null) return undefined
+  return { expiresAt, limitBytes, usedBytes, blocked }
+}
 
 /**
  * Shapes the answer of the subscription server into a SenConfig, or throws with a user-readable message.
@@ -54,7 +81,8 @@ export function parseSenConfig(raw: unknown): SenConfig {
   const ids = new Set(servers.map((s) => s.id))
   if (ids.size !== servers.length) bad('повторяющиеся id серверов')
 
-  return { rev: raw.rev as string, rekey: raw.rekey === true, endpoints, servers }
+  const limits = parseLimits(raw)
+  return { rev: raw.rev as string, rekey: raw.rekey === true, endpoints, servers, ...(limits ? { limits } : {}) }
 }
 
 /**

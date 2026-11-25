@@ -8,14 +8,16 @@ import {
   asAdvanced,
   asLists,
   inertRouting,
+  listLines,
   parseRouting,
-  parseRoutingText,
+  parseRoutingLines,
   resolveRouting,
   sanitizeRouting,
   unsupportedRules,
   type AdvancedRule,
   type RouteAction,
   type RoutingCapabilities,
+  type RoutingList,
   type RoutingSettings
 } from '@shared/routingRules'
 import type { UiSettings } from '@shared/uiSettings'
@@ -122,8 +124,8 @@ export function RoutingEditor({ settings, onChange, idPrefix, caps }: {
           </p>
         )}
         <p className="hint">
-          Работает, пока программы спрашивают адреса у системного DNS: если в браузере включён «Безопасный DNS» (DNS поверх HTTPS), правила по сайтам не сработают.
-          {!isMac && !isLinux && ' С правилами блокировка трафика вне VPN (kill switch) не действует.'}
+          Работает, пока адреса берутся у системного DNS: с «Безопасным DNS» в браузере правила по сайтам не сработают.
+          {!isMac && !isLinux && ' С правилами kill switch (блокировка вне VPN) не действует.'}
         </p>
         <div className="routing-foot">
           {open ? (
@@ -152,9 +154,9 @@ interface PartProps {
   off: boolean
 }
 
-/** What to say under a list of lines: the first error, else what will not be applied here, else a count. */
-function listNote(text: string, action: RouteAction, caps: RoutingCapabilities, fallback: string): { text: string; error: boolean } {
-  const { rules, errors } = parseRoutingText(text, action)
+/** What to say under a group of lines: the first error, else what will not be applied here, else a count. */
+function linesNote(lines: string[], action: RouteAction, caps: RoutingCapabilities, fallback: string): { text: string; error: boolean } {
+  const { rules, errors } = parseRoutingLines(lines, action)
   if (errors.length) {
     return { text: `Строка ${errors[0].line}: ${errors[0].message}${errors.length > 1 ? ` (ещё ошибок: ${errors.length - 1})` : ''}`, error: true }
   }
@@ -165,19 +167,13 @@ function listNote(text: string, action: RouteAction, caps: RoutingCapabilities, 
   return { text: rules.length ? `Правил: ${rules.length}` : fallback, error: false }
 }
 
-const PROCESS_LINE = /^\s*processName:\s*(\S+)\s*$/i
-
-/** A list's lines split into what the field shows (sites, notes) and the programs (`processName:`), which are listed apart. */
-function splitApps(text: string): { sites: string; apps: string[] } {
-  const lines = text.split('\n')
-  const apps = [...new Set(lines.flatMap((l) => PROCESS_LINE.exec(l)?.[1] ?? []))]
-  return { sites: lines.filter((l) => !PROCESS_LINE.test(l)).join('\n'), apps }
+/** A group read for its note: the sites and the program names as the lines the helper sees. */
+function listNote(list: RoutingList, action: RouteAction, caps: RoutingCapabilities, fallback: string): { text: string; error: boolean } {
+  return linesNote(listLines(list), action, caps, fallback)
 }
 
-/** Back into one list: the sites exactly as typed (a line just begun stays), the programs after them. */
-function joinApps(sites: string, apps: string[]): string {
-  return [...(sites ? [sites] : []), ...apps.map((a) => `processName:${a}`)].join('\n')
-}
+/** What a textarea holds, as the array of lines it stands for (a line just begun stays as an empty string). */
+const splitLines = (text: string): string[] => text.split('\n')
 
 /**
  * The two lists, a tab each, and «Всё остальное». These are the lists of «Продвинутые» (proxy and direct) as they are;
@@ -189,19 +185,23 @@ function ListTabs({ draft, edit, idPrefix, caps, off }: PartProps): React.JSX.El
   const shown = asLists(draft)
   const current = TABS.find((t) => t.key === tab) ?? TABS[0]
   const change: Edit = (c) => edit((r) => c(asLists(r)))
-  const setList = (c: (text: string) => string): void => change((r) => ({ ...r, [tab]: c(r[tab]) }))
-  // Elsewhere processName: is only a line that will not apply, so it stays in the field and says so.
-  const { sites, apps } = caps.process ? splitApps(shown[tab]) : { sites: shown[tab], apps: [] }
+  const list = tab === 'proxy' ? shown.through : shown.bypass
+  const setList = (patch: Partial<RoutingList>): void =>
+    change((r) => (tab === 'proxy' ? { ...r, through: { ...r.through, ...patch } } : { ...r, bypass: { ...r.bypass, ...patch } }))
+  const sites = list.sites.join('\n')
+  const apps = list.apps
   const id = `${idPrefix}-${tab}`
-  const note = listNote(sites, tab, caps, current.empty)
-  const total = (['proxy', 'direct', 'block'] as const).reduce((n, a) => n + parseRoutingText(shown[a], a).rules.length, 0)
+  const note = listNote(list, tab, caps, current.empty)
+  const total = parseRoutingLines(listLines(shown.through), 'proxy').rules.length +
+    parseRoutingLines(listLines(shown.bypass), 'direct').rules.length +
+    parseRoutingLines(shown.block.sites, 'block').rules.length
 
   return (
     <>
       {/* The tabs only show a list: they work while the rest is dimmed. */}
       <div className="seg routing-seg" role="tablist" aria-label="Список">
         {TABS.map((t) => {
-          const count = parseRoutingText(shown[t.key], t.key).rules.length
+          const count = parseRoutingLines(listLines(t.key === 'proxy' ? shown.through : shown.bypass), t.key).rules.length
           return (
             <button
               key={t.key}
@@ -235,16 +235,16 @@ function ListTabs({ draft, edit, idPrefix, caps, off }: PartProps): React.JSX.El
             value={sites}
             aria-invalid={note.error || undefined}
             aria-describedby={`${id}-note`}
-            onChange={(e) => setList((list) => joinApps(e.target.value, splitApps(list).apps))}
+            onChange={(e) => setList({ sites: splitLines(e.target.value) })}
           />
           <span id={`${id}-note`} className={note.error ? 'form-error' : 'hint'}>
             {note.text}
           </span>
         </label>
 
-        {caps.process && <Programs key={tab} apps={apps} idPrefix={id} onChange={(next) => setList((list) => joinApps(splitApps(list).sites, next))} />}
+        {caps.process && <Programs key={tab} apps={apps} idPrefix={id} onChange={(next) => setList({ apps: next })} />}
 
-        {shown.block.trim() !== '' && (
+        {shown.block.sites.some((line) => line.trim() !== '') && (
           <label className="field" htmlFor={`${idPrefix}-block`}>
             <span className="field-label">Блокировать</span>
             <textarea
@@ -254,10 +254,10 @@ function ListTabs({ draft, edit, idPrefix, caps, off }: PartProps): React.JSX.El
               autoComplete="off"
               autoCapitalize="off"
               spellCheck={false}
-              value={shown.block}
-              onChange={(e) => change((r) => ({ ...r, block: e.target.value }))}
+              value={shown.block.sites.join('\n')}
+              onChange={(e) => change((r) => ({ ...r, block: { sites: splitLines(e.target.value) } }))}
             />
-            <span className="hint">{listNote(shown.block, 'block', caps, '').text}</span>
+            <span className="hint">{linesNote(shown.block.sites, 'block', caps, '').text}</span>
           </label>
         )}
 
@@ -315,18 +315,27 @@ function Programs({ apps, idPrefix, onChange }: { apps: string[]; idPrefix: stri
   )
 }
 
-/** «Всё остальное»: where what no list or rule names goes. */
+/**
+ * «Всё остальное»: where what no list or rule names goes — one capsule across the field, two equal halves, the
+ * chosen one on the tonal ground of the tabs' own seg. The radios stay native: arrows walk the halves and fire
+ * the change, Tab enters the group once, and the ring shows on the half that holds the focus.
+ */
 function Final({ idPrefix, value, onChange }: { idPrefix: string; value: RoutingSettings['final']; onChange: (v: RoutingSettings['final']) => void }): React.JSX.Element {
   return (
     <div className="field" role="radiogroup" aria-labelledby={`${idPrefix}-final`}>
       <span id={`${idPrefix}-final`} className="field-label">Всё остальное</span>
-      <div className="choices">
+      <div className="seg seg-capsule">
         {FINALS.map((f) => (
-          <label key={f.value} className="choice sl">
-            <input type="radio" name={`${idPrefix}-final`} value={f.value} checked={value === f.value} onChange={() => onChange(f.value)} />
-            <span className="choice-text">
-              <span>{f.label}</span>
-            </span>
+          <label key={f.value} className={`seg-btn sl seg-capsule-btn${value === f.value ? ' seg-btn-active' : ''}`}>
+            <input
+              type="radio"
+              className="visually-hidden"
+              name={`${idPrefix}-final`}
+              value={f.value}
+              checked={value === f.value}
+              onChange={() => onChange(f.value)}
+            />
+            <span>{f.label}</span>
           </label>
         ))}
       </div>
@@ -349,7 +358,7 @@ function AdvancedRules({ draft, edit, idPrefix, caps, off }: PartProps): React.J
       ;[next[i], next[i + by]] = [next[i + by], next[i]]
       return { ...r, rules: next }
     })
-  const add = (): void => edit((r) => ({ ...r, rules: [...r.rules, { name: `Правило ${r.rules.length + 1}`, action: 'proxy', lines: '', enabled: true }] }))
+  const add = (): void => edit((r) => ({ ...r, rules: [...r.rules, { name: `Правило ${r.rules.length + 1}`, action: 'proxy', lines: [], enabled: true }] }))
   const total = parseRouting(draft).rules.length
 
   return (
@@ -363,7 +372,7 @@ function AdvancedRules({ draft, edit, idPrefix, caps, off }: PartProps): React.J
       {rules.length === 0 && <p className="hint">Правил пока нет.</p>}
       {rules.map((r, i) => {
         const id = `${idPrefix}-rule-${i}`
-        const note = listNote(r.lines, r.action, caps, 'Одна строка — одно условие: suffix:example.com')
+        const note = linesNote(r.lines, r.action, caps, 'Одна строка — одно условие: suffix:example.com')
         return (
           <section key={i} className={`adv-rule${r.enabled ? '' : ' adv-rule-off'}`} aria-label={r.name}>
             <div className="adv-rule-head">
@@ -405,8 +414,8 @@ function AdvancedRules({ draft, edit, idPrefix, caps, off }: PartProps): React.J
               aria-label={`Условия правила «${r.name}»`}
               aria-invalid={note.error || undefined}
               aria-describedby={`${id}-note`}
-              value={r.lines}
-              onChange={(e) => set(i, { lines: e.target.value })}
+              value={r.lines.join('\n')}
+              onChange={(e) => set(i, { lines: splitLines(e.target.value) })}
             />
             <span id={`${id}-note`} className={note.error ? 'form-error' : 'hint'}>
               {note.text}
@@ -446,7 +455,7 @@ function RoutingHelp({ onClose }: { onClose: () => void }): React.JSX.Element {
       }
     >
       <p className="hint">
-        Одно условие в строке, вида «префикс:значение». Строка без префикса — это сайт с поддоменами (suffix:); «#» начинает заметку.
+        Одно условие в строке, вида «префикс:значение». Строка без префикса — это сайт с поддоменами (suffix:).
       </p>
       <dl className="routing-help">
         {PREFIX_HELP.map(([prefix, text]) => (
@@ -468,9 +477,13 @@ function RoutingHelp({ onClose }: { onClose: () => void }): React.JSX.Element {
           {e.note && <p className="hint">{e.note}</p>}
           <pre className="mono">
             {`Всё остальное: ${e.routing.final === 'direct' ? 'напрямую' : 'через VPN'}`}
-            {e.routing.proxy && `\n\nЧерез VPN:\n${e.routing.proxy}`}
-            {e.routing.direct && `\n\nВ обход VPN:\n${e.routing.direct}`}
-            {e.routing.block && `\n\nБлокировать:\n${e.routing.block}`}
+            {e.routing.through.sites.length > 0 || e.routing.through.apps.length > 0
+              ? `\n\nЧерез VPN:\n${listLines(e.routing.through).join('\n')}`
+              : ''}
+            {e.routing.bypass.sites.length > 0 || e.routing.bypass.apps.length > 0
+              ? `\n\nВ обход VPN:\n${listLines(e.routing.bypass).join('\n')}`
+              : ''}
+            {e.routing.block.sites.length > 0 ? `\n\nБлокировать:\n${e.routing.block.sites.join('\n')}` : ''}
           </pre>
         </details>
       ))}

@@ -423,11 +423,6 @@ body:has(.app.ui-modern) {
   overflow-y: auto;
 }
 /* The scroll ends at the pane's own edges — no fade, no veil: a row is cut where the pane ends. */
-/* The floating notice folded left over the hero's column, so the list keeps no reserve for it and
-   rides to the pane's very top; the in-flow inline warnings still span both panes — they keep it. */
-.app:has(.notices-inline) .tunnels-pane-servers {
-  padding-top: 58px;
-}
 /* The split fills the scrollport: the body takes the scroller's own height, so neither pane
    grows past the window and the page scroll stays with the narrow and legacy screens. */
 .app.app-wide.ui-modern .content-body:has(> .tunnels-split) {
@@ -753,13 +748,21 @@ body:has(.app.ui-modern) {
 .input::placeholder {
   color: var(--on-surface-muted);
 }
+/* One ring, not two, and a closed one: a 1px frame of the same colour under the outline read as a doubled line,
+   while an outline drawn outside the box loses its vertical sides in Chromium on the fields that scroll inside.
+   The frame turns transparent — it keeps its place in the layout, the field's background shows through — and the
+   ring is drawn just inside the edge: one line on all four sides at any radius. */
 .input:focus-visible {
   outline: 2px solid var(--primary);
-  outline-offset: 1px;
-  border-color: var(--primary);
+  outline-offset: -2px;
+  border-color: transparent;
 }
 .input[aria-invalid='true'] {
   border-color: var(--error);
+}
+.input[aria-invalid='true']:focus-visible {
+  outline-color: var(--error);
+  border-color: transparent;
 }
 .form-error {
   font-size: 13px;
@@ -786,7 +789,13 @@ body:has(.app.ui-modern) {
   text-align: left;
   cursor: pointer;
 }
-.select-field:focus-visible,
+/* The select is a field that happens to be a button: it takes the fields' single closed ring, drawn just inside
+   the edge. Open, it keeps its mark without a ring. */
+.select-field:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+  border-color: transparent;
+}
 .select-field-open {
   border-color: var(--primary);
 }
@@ -1372,6 +1381,7 @@ html[data-platform='other'] .titlebar-drag {
 }
 /* As tall with «Добавить сервер» as without it, so switching sections never moves the page. */
 .page-header {
+  position: relative;
   display: flex;
   flex: none;
   align-items: center;
@@ -1386,7 +1396,13 @@ html[data-platform='other'] .titlebar-drag {
   color: var(--fsw-bare-fg, var(--on-surface));
 }
 .header-action {
-  margin-left: auto;
+  /* The row's free room is the brand's: the bell and this action sit together at the header's right end. */
+  margin-left: 0;
+}
+/* The bell and the page's action read as one pair: the row's 12px breath between them halves — the buttons stay
+   44×44, only the gap goes, and a little air still shows between the two glyphs. */
+.page-header .notices + .header-action {
+  margin-left: -6px;
 }
 /* Plain «+» with no fill; primary rather than the light accent, so the small glyph keeps its contrast. */
 .header-add {
@@ -1479,12 +1495,32 @@ html[data-platform='other'] .titlebar-drag {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
   padding: 4px 4px 4px 16px;
   border-radius: var(--radius-inner);
   background: var(--error-container);
   color: var(--on-error-container);
   font-size: 13px;
+}
+/* In the wide modern window the warnings stand in the connection's own column — the power pill's 12px inset and
+   its 380px width (the split's left pane), not the whole two-pane row. On the phone they keep the page's width. */
+.app-wide.ui-modern .content-body:has(> .tunnels-split) > .notice {
+  width: min(380px, 100%);
+  margin-left: 12px;
+}
+/* The words take the room the action leaves and wrap inside it: the action keeps its size at the row's end. */
+.notice > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.notice > .btn {
+  flex: none;
+}
+/* A warning's action stands on the tonal square of «Обои», not on a pill of text that the window cuts. */
+.notice-action {
+  border-radius: var(--radius-inner);
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
 }
 
 .notice-warn {
@@ -1537,20 +1573,6 @@ html[data-platform='other'] .titlebar-drag {
   align-items: center;
   text-align: center;
   padding-left: 0;
-}
-/* The notice capsule overlays the strip's top stock (see .notices): left to its own stock, the
-   column centres half a capsule short — the ring rides high and a dead gap opens over the bar.
-   The modern column centres in the visible strip below the capsule instead: the body yields its
-   own bottom padding (24px) so the hero's box reaches the bar's line exactly, and the capsule's
-   zone (46px — 44px stock plus 2px frame) is marged out above. Should the capsule's title ever
-   wrap taller, the offset only falls a little short. The in-flow warnings and the inline notices
-   already take their own stock, so only the overlaying one is accounted. */
-.app-narrow.ui-modern .content-body:has(> .notices:not(.notices-inline)):has(> .hero) {
-  padding-bottom: 0;
-}
-.app-narrow.ui-modern .content-body:has(> .notices:not(.notices-inline)) > .hero {
-  margin-top: 46px;
-  transition: margin-top 240ms cubic-bezier(0.2, 0, 0, 1), padding-bottom 240ms cubic-bezier(0.2, 0, 0, 1);
 }
 /* The phone's column and the tablet's split trade places at 960px: both sides remount, so the
    trade plays softly instead of snapping. The arriving side rises with the page's own entrance
@@ -1872,9 +1894,17 @@ html[data-platform='other'] .titlebar-drag {
   font-weight: var(--weight-medium);
 }
 .tunnel-group-note {
+  flex: 0 1 auto;
+  min-width: 0;
   margin-left: auto;
-  flex: none;
+  overflow: hidden;
   color: var(--on-tertiary-container);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The server's refusal: the same red the card's chip and the plan's reason wear. */
+.tunnel-group-note-danger {
+  color: var(--error);
 }
 .tunnel-group-rows {
   display: flex;
@@ -2122,11 +2152,15 @@ html[data-platform='other'] .titlebar-drag {
 }
 .key-input:focus-visible {
   outline: 2px solid var(--primary);
-  outline-offset: 1px;
-  border-color: var(--primary);
+  outline-offset: -2px;
+  border-color: transparent;
 }
 .key-input[aria-invalid='true'] {
   border-color: var(--error);
+}
+.key-input[aria-invalid='true']:focus-visible {
+  outline-color: var(--error);
+  border-color: transparent;
 }
 /* Always holds the button's height, so its appearance does not shift the page. */
 .welcome-actions {
@@ -2534,6 +2568,9 @@ html[data-platform='other'] .titlebar-drag {
   position: relative;
   z-index: 1;
   flex: 1 1 auto;
+  /* The row scrolls rather than squashes: a label is never cut, and a flex item in a scroll container would
+     otherwise shrink to nothing (the automatic minimum size is zero there). */
+  min-width: max-content;
   padding: 0 10px;
   transition: color 200ms linear;
 }
@@ -2608,6 +2645,39 @@ html[data-platform='other'] .titlebar-drag {
   background: var(--surface-bright);
   color: var(--on-surface);
   font-weight: var(--weight-medium);
+}
+/* «Всё остальное» in the routing editor: one capsule in the fields' own row, two equal halves as tall as a touch
+   target — the same seg as the tabs, laid across the width instead of hugging its words. The radios are native
+   and only hidden, so arrows walk the halves and Tab enters the group once; the ring follows the focused half. */
+.seg-capsule {
+  width: 100%;
+  min-width: 0;
+}
+.seg-capsule-btn {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  text-align: center;
+}
+.seg-capsule-btn > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.seg-capsule-btn:has(input:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+@media (max-width: 479px) {
+  .seg-capsule-btn {
+    min-height: 40px;
+  }
 }
 .log-count {
   font-size: 12px;
@@ -3147,20 +3217,21 @@ html[data-platform='other'] .titlebar-drag {
 /* ── «Ключ»: the devices of a master key ── */
 .key-card {
   gap: 14px;
-  /* 16 on top, not the group's 20: the title's line box adds its own air above the glyphs, and the
-     header should sit midway between the card's edge and the divider under it. */
-  padding: 16px;
+  /* The header keeps a hair more room above it than below: the title's line box adds its own air over
+     the glyphs, and the card's edge should not double it. */
+  padding: 18px 16px;
 }
 .key-head {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 0 4px 4px;
+  gap: 8px;
+  padding: 0 4px;
 }
 .key-head-main {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 4px 10px;
   min-width: 0;
 }
 .key-name {
@@ -3185,7 +3256,8 @@ html[data-platform='other'] .titlebar-drag {
 .key-grace-over {
   color: var(--error);
 }
-/* The state as a capsule: the tonal fill while the server answers, the warm warning tone otherwise. */
+/* The state as a capsule: the tonal fill while the server answers, the warm warning tone otherwise. It stands
+   beside the name whole — the name gives way first — and its words never break inside it. */
 .key-state {
   flex: none;
   padding: 3px 12px;
@@ -3194,6 +3266,7 @@ html[data-platform='other'] .titlebar-drag {
   font-weight: var(--weight-medium);
   background: var(--secondary-container);
   color: var(--on-secondary-container);
+  white-space: nowrap;
   /* Centring on the title's line box leaves the capsule 2px above its lowercase letters, which is
      where the eye takes the title's middle to be. */
   transform: translateY(2px);
@@ -3208,14 +3281,72 @@ html[data-platform='other'] .titlebar-drag {
   background: var(--tertiary-container);
   color: var(--on-tertiary-container);
 }
+/* The server holds the key (or its period ran out while it stays silent): the refusal speaks first, before
+   «Нет связи», which only tells how fresh the last answer is. */
+.key-state-blocked {
+  background: var(--error-container);
+  color: var(--on-error-container);
+}
+/* How long the period has left: a quiet capsule of its own by the state — it is a fact, not a refusal. */
+.key-left {
+  flex: none;
+  padding: 3px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  background: var(--surface-container-high);
+  color: var(--on-surface-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  /* Level with the state capsule, which the title's line box sits 2px under. */
+  transform: translateY(2px);
+}
+/* The plan, under the name: the traffic at the card's left, its bar under its own numbers. */
+.key-plan {
+  padding-top: 2px;
+}
+.key-plan-traffic {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+}
+.key-plan-value {
+  font-size: 14px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+/* Out of time or out of traffic: the refusal the grace note and the devices' bar end in. */
+.key-plan-over {
+  color: var(--error);
+}
+/* The same family as the devices' meter: a thin track, the used part in the accent, the full one in the refused red. */
+.key-plan-meter {
+  display: block;
+  height: 5px;
+  margin-top: 1px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-container-highest, var(--outline-variant));
+}
+.key-plan-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+}
+.key-plan-meter > .key-plan-meter-full {
+  background: var(--status-error-dot);
+}
 .key-devices-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  padding: 6px 4px 0;
+  margin-top: 6px;
+  padding: 16px 4px 0;
   border-top: 1px solid var(--outline-variant);
-  padding-top: 16px;
 }
 .key-devices-title {
   margin: 0;
@@ -3277,7 +3408,7 @@ html[data-platform='other'] .titlebar-drag {
 .key-devices {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 7px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -3285,9 +3416,9 @@ html[data-platform='other'] .titlebar-drag {
 .key-device {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
-  padding: 10px 12px;
+  padding: 8px 10px;
   border: 1px solid var(--outline-variant);
   border-radius: var(--radius-inner);
 }
@@ -3301,12 +3432,12 @@ html[data-platform='other'] .titlebar-drag {
   display: grid;
   flex: none;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   background: var(--secondary-container);
   color: var(--on-secondary-container);
-  font-size: 15px;
+  font-size: 13px;
   font-weight: var(--weight-medium);
 }
 .key-device-current .key-device-mark {
@@ -3317,7 +3448,7 @@ html[data-platform='other'] .titlebar-drag {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   min-width: 0;
 }
 .key-device-name {
@@ -3327,9 +3458,12 @@ html[data-platform='other'] .titlebar-drag {
   white-space: nowrap;
 }
 .key-device-sub {
+  overflow: hidden;
   font-size: 12px;
-  line-height: 1.4;
+  line-height: 1.35;
   color: var(--on-surface-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .key-device-current .key-device-sub {
   color: inherit;
@@ -3337,18 +3471,32 @@ html[data-platform='other'] .titlebar-drag {
 }
 .key-device-you {
   flex: none;
-  padding: 2px 10px;
+  padding: 1px 8px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: var(--weight-medium);
   background: var(--on-primary-container);
   color: var(--primary-container);
+}
+/* The narrowest windows: the name and its one line matter more than the mark of this very device — the
+   row keeps its tonal fill and its mark's filled circle to say which one it is. The words stay for the
+   screen reader (as .visually-hidden keeps them). */
+@media (max-width: 479px) {
+  .key-device-you {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 .key-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding-top: 14px;
+  padding-top: 16px;
   border-top: 1px solid var(--outline-variant);
 }
 .key-note {
@@ -3364,7 +3512,7 @@ html[data-platform='other'] .titlebar-drag {
   flex-wrap: wrap;
 }
 .app-narrow .key-device-you {
-  margin-left: 48px;
+  margin-left: 38px;
 }
 
 /* ── «Профиль»: the MA7 account behind a master key ── */
@@ -3910,130 +4058,60 @@ html[data-platform='other'] .titlebar-drag {
   }
 }
 
-/* ── Notifications on the main screen: over the page, never in its flow, so the connect button stays put ── */
-.content-hero {
-  position: relative;
-}
+/* ── The bell in the window's chrome, and the notifications it opens ── */
 .notices {
-  position: absolute;
-  z-index: 5;
-  top: 0;
-  right: 32px;
-  left: 32px;
-}
-.app-narrow .notices {
-  right: 16px;
-  left: 16px;
-}
-/* In the split the notices live over the hero's column alone, and stand exactly on the connect
-   capsule's own stock: its left line (the content's 32 plus the hero's 12) and its floor width —
-   the same pill over the same pill, the servers' pane keeping its top free for the list. */
-.app.app-wide.ui-modern .content-body:has(> .tunnels-split) > .notices:not(.notices-inline) {
-  left: 44px;
-  right: auto;
-  width: min(380px, calc(50% - 72px));
-}
-/* Opened, it reaches down to the page's bottom edge at most, and scrolls inside rather than under the server bar. */
-.notices-open:not(.notices-inline) {
-  bottom: 12px;
-}
-.notices-open:not(.notices-inline) .notices-panel {
-  max-height: 100%;
-}
-/* Under the app's own warnings: in the flow, as they are, and the opened panel still over the page. */
-.notices-inline {
   position: relative;
-  inset: auto;
+  display: flex;
+  flex: none;
 }
-.app-narrow .notices-inline {
-  inset: auto;
+/* On a phone the bell stands at the window's right end, and the panel is laid from the header's own inset
+   (below) so it cannot leave the window. */
+.app-narrow .notices {
+  position: static;
 }
-.notices-inline .notices-panel {
+/* The wide header keeps the pair right after the name: the brand gives up the row's free room, and what follows
+   it — the bell, the page's action — hugs the left. Without a bell the old row stands: the action at the right. */
+.app-wide .page-header:has(.notices) .brand {
+  flex: 0 1 auto;
+}
+/* The bell and the count beside it: the badge stands on the button's corner, outside the button's round
+   clipping — a circle for one digit, a pill for «9+», a paper ring holding it apart from the glyph. */
+.notices-bell-wrap {
+  position: relative;
+  display: flex;
+  flex: none;
+}
+.notices-count {
   position: absolute;
   top: 0;
   right: 0;
-  left: 0;
-  max-height: min(50vh, 420px);
-}
-/* Folded: one line — the newest, and how many more. */
-.notice-bar {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding-right: 4px;
-  border: 1px solid var(--outline-variant);
+  box-sizing: border-box;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
   border-radius: 999px;
-  background: var(--surface-bright);
-  animation: notice-in 320ms cubic-bezier(0.05, 0.7, 0.1, 1) both;
-  transition: opacity 160ms linear, transform 220ms cubic-bezier(0.2, 0, 0, 1);
-}
-.notice-bar-leaving {
-  opacity: 0;
-  transform: translateY(-8px);
-}
-.notice-bar-open {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  min-height: 44px;
-  padding: 6px 8px 6px 6px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.notice-bar-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
+  background: var(--primary);
+  color: var(--on-primary);
+  box-shadow: 0 0 0 2px var(--surface);
+  font-size: 11px;
   font-weight: var(--weight-medium);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  text-align: center;
+  pointer-events: none;
 }
-.notice-bar-more {
-  flex: none;
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: var(--secondary-container);
-  color: var(--on-secondary-container);
-  font-size: 12px;
-  font-weight: var(--weight-medium);
-}
-.notice-bar-chevron {
-  flex: none;
-  opacity: 0.7;
-  transform: rotate(180deg);
-}
-.notice-bar.notice-card-warn {
-  border-color: transparent;
-  background: var(--tertiary-container);
-  color: var(--on-tertiary-container);
-}
-.notice-bar.notice-card-error {
-  border-color: transparent;
-  background: var(--error-container);
-  color: var(--on-error-container);
-}
-.notice-bar .notice-card-icon {
-  width: 30px;
-  height: 30px;
-}
-/* Opened: a panel over the page; a click anywhere else folds it. */
-.notices-scrim {
-  position: fixed;
-  z-index: 4;
-  inset: 0;
-}
+/* Under the bell, its left edge at the button's own — the wide header stands the pair at the left. On a phone the
+   panel is laid from the header's inset instead (below), so it never outgrows the window. */
 .notices-panel {
-  position: relative;
-  z-index: 5;
+  position: absolute;
+  z-index: 60;
+  top: calc(100% + 8px);
+  right: auto;
+  left: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  width: min(430px, calc(100vw - 32px));
   max-height: min(70vh, 540px);
   overflow: auto;
   padding: 8px 8px 10px;
@@ -4043,6 +4121,10 @@ html[data-platform='other'] .titlebar-drag {
   box-shadow: 0 10px 32px rgb(0 0 0 / 0.28);
   animation: notice-in 260ms cubic-bezier(0.05, 0.7, 0.1, 1) both;
   outline: none;
+}
+.app-narrow .notices-panel {
+  right: 16px;
+  left: auto;
 }
 .notices-panel-head {
   display: flex;
@@ -4230,11 +4312,7 @@ html[data-platform='other'] .titlebar-drag {
   margin: -6px 0;
   color: inherit;
 }
-.notice-bar .notice-card-close {
-  margin: 0;
-}
 @media (prefers-reduced-motion: reduce) {
-  .notice-bar,
   .notices-panel,
   .notice-card {
     animation: none;
@@ -4598,14 +4676,6 @@ html[data-platform='other'] .titlebar-drag {
   letter-spacing: 0.2px;
 }
 
-/* The main screen's quiet pill over a picture: its bare ground lets the wallpaper through too
-   well — «VPN» drowns in it. At rest the chip stands on its own opaque surface, and gives the
-   translucency back on hover. Without a wallpaper nothing changes: no solid tokens exist, the
-   transparent ground holds. */
-.fsw-on .split-chip {
-  background: var(--surface-bright-solid, var(--surface-bright));
-}
-
 /* ── The key and profile tabs' background veil: their cards read on translucent ground, so the
    picture behind them gets one more pass of blur. The layer rides at the wallpaper's negative
    level (after the stage in DOM, so it reads over the picture), under all the interface: the
@@ -4643,37 +4713,65 @@ html[data-platform='other'] .titlebar-drag {
   white-space: pre;
 }
 
-/* The main screen's «Что идёт через VPN»: a quiet pill under the ring, accent only while a list is in force. */
+/* The main screen's chip under the ring: one pill for both facts — what the rules do, then, after a dot, the set
+   they came from. The tonal ground and the one height keep it a single object; the routing half never shrinks,
+   the set's name is the only part that gives way, cut with an ellipsis. */
 .split-chip {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-height: 34px;
   max-width: 100%;
-  padding: 8px 14px;
-  border: 1px solid var(--outline-variant);
+  min-width: 0;
+  padding: 7px 14px;
+  border: 1px solid transparent;
   border-radius: var(--radius-pill);
-  background: transparent;
+  background: var(--secondary-container);
   color: var(--on-surface-muted);
   font: inherit;
   font-size: 13px;
+  line-height: 1.2;
   cursor: pointer;
 }
-.split-chip > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .split-chip:hover {
-  background: var(--surface-bright);
-  color: var(--on-surface);
+  background: color-mix(in srgb, var(--secondary-container) 92%, var(--on-secondary-container));
 }
 .split-chip:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
-.split-chip-on {
-  border-color: var(--primary);
+/* What the rules do: whole, never squeezed by the name beside it; accented while a list is in force. */
+.split-chip-text {
+  flex: none;
+  color: var(--on-surface);
+  white-space: nowrap;
+}
+.split-chip-on .split-chip-text {
   color: var(--primary);
+}
+/* The bar and the set: the tail gives way first, and the name alone is cut. A bar, not a dot — the routing
+   summary has a «·» of its own, and two of them in one line would read as one list. */
+.split-chip-divider {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  background: var(--outline);
+}
+.split-chip-set {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+}
+.split-chip-set-label {
+  flex: none;
+}
+.split-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--on-surface);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* «Маршрутизация»: the three lists side by side where there is room, one under another in the dialog. */
@@ -4965,3 +5063,830 @@ html.fsw-bare-light {
   background: var(--surface-container-solid, var(--surface-container));
 }
 
+
+/* ── «Маршрутизация → Конфигурация»: the rules as the JSON they are saved as, and their named sets ──
+   It is a page of the «Маршрутизация» dialog: no cards of its own, the dialog's own padding is the frame.
+   The editor is as tall as the window allows (never its content): the text scrolls inside it, the dialog
+   around it does not. On «Простой» the sets stand in its place. */
+.config-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  min-height: 0;
+}
+/* A file held over the page: a thin frame and a light veil over the whole pane, and the one sentence that says
+   what a release does. The veil is a wash of the dialog's own ground, not a sheet: the page under it stays
+   readable and only reads as «under glass» — the person keeps seeing where the file would land. The pane keeps
+   counting the drag under it: the overlay never takes an event itself. */
+.config-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  border: 1px solid var(--primary);
+  border-radius: var(--radius-inner);
+  background: color-mix(in srgb, var(--surface-bright) 42%, transparent);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+  pointer-events: none;
+  animation: config-drop-in 120ms ease-out;
+}
+.config-drop-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 8px 16px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-container-high);
+  color: var(--on-surface);
+  font-size: 13px;
+  font-weight: var(--weight-medium);
+  text-align: center;
+  box-shadow: 0 2px 12px rgb(0 0 0 / 0.14);
+}
+.config-drop-label > svg {
+  flex: none;
+  color: var(--primary);
+}
+@keyframes config-drop-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .config-drop {
+    animation: none;
+  }
+}
+.config-top {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+/* The head: the name on the left, «изменено» and the copy button on the right; the hint under them runs
+   the whole width, so a narrow dialog wraps it by its words, not by the buttons. */
+.config-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.config-title {
+  font-size: 16px;
+  font-weight: var(--weight-medium);
+}
+.config-hint {
+  margin-top: -2px;
+}
+.config-head-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.config-badge {
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--tertiary-container);
+  color: var(--on-tertiary-container);
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+/* «Простой» / «Продвинутый»: the routing editor's segmented pair, two tabs over one body. */
+.config-seg {
+  margin: 2px 0 0;
+}
+.config-seg .seg-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: max-content;
+}
+/* A tab's body: one column, as if its parts stood in the pane directly. */
+.config-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+/* The author rules above outweigh the UA sheet's, so a hidden panel is spelled out. */
+.config-body[hidden] {
+  display: none;
+}
+/* The editor: the numbers' rail and the text, one frame with one inside scroll each. Its height
+   follows the window, not the file — it is the page of a dialog, so the reserve counts the dialog's
+   own title and buttons. The line grid is 20px with a 10px top padding: ConfigView counts on both
+   (LINE, PAD_Y). The height is rounded down to whole lines (2px of borders + 20px of the text's own
+   padding above and below): the frame's edge meets a whole line, and no glyph is cut in half by it. */
+.config-editor {
+  --config-editor-h: clamp(160px, calc(100vh - 440px), 460px);
+  display: flex;
+  flex: none;
+  height: var(--config-editor-h);
+  height: calc(22px + round(down, var(--config-editor-h) - 22px, 20px));
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-inner);
+  background: var(--surface-bright);
+}
+/* The sentence of a refusal takes the room the text would have had: the buttons stay in reach. */
+.config-body:has(.config-problem) .config-editor {
+  --config-editor-h: clamp(120px, calc(100vh - 560px), 460px);
+}
+.config-editor:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+.config-gutter {
+  flex: none;
+  overflow: hidden;
+  padding: 10px 0;
+  /* The same 10px of air under the last number as under the last line (see .config-text). */
+  border-bottom: 10px solid transparent;
+  border-right: 1px solid var(--outline-variant);
+  background: var(--surface-container);
+  color: var(--on-surface-muted);
+  font: var(--weight-regular) 12.5px/20px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: none;
+}
+.config-gutter-rows {
+  display: flex;
+  flex-direction: column;
+  will-change: transform;
+}
+.config-gutter-line {
+  display: block;
+  height: 20px;
+  padding: 0 10px;
+}
+.config-gutter-mark {
+  background: color-mix(in srgb, var(--error) 16%, transparent);
+  color: var(--error);
+  font-weight: var(--weight-medium);
+}
+.config-code {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+/* The failed line: a quiet wash behind the text, on the textarea's own line grid. */
+.config-band {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 20px;
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+  pointer-events: none;
+}
+.config-text {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 10px 14px;
+  border: 0;
+  /* The text ends 10px above the frame: the last line is whole and has air under it instead of
+     meeting the border, and the strip below is the editor's own ground. */
+  border-bottom: 10px solid transparent;
+  background: transparent;
+  color: var(--on-surface);
+  font: var(--weight-regular) 12.5px/20px var(--font-mono);
+  tab-size: 2;
+  white-space: pre;
+  overflow: auto;
+  resize: none;
+  caret-color: var(--primary);
+  scrollbar-width: thin;
+}
+.config-text:focus {
+  outline: none;
+}
+/* The frame's bottom edge: while the text runs on, a short fade over the last line's tail and the
+   air under it says «scroll» — and the edge keeps its line and its corners, so nothing reads as a cut. */
+.config-more {
+  position: absolute;
+  right: 0;
+  bottom: 10px;
+  left: 0;
+  z-index: 2;
+  height: 12px;
+  background: linear-gradient(to top, var(--surface-bright), transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms linear;
+}
+.config-more-on {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .config-more {
+    transition: none;
+  }
+}
+/* The refusal: the sentence from the main process, and where in the text it broke. */
+.config-problem {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
+  border-radius: var(--radius-inner);
+  background: var(--error-container);
+  color: var(--on-error-container);
+  font-size: 13px;
+}
+.config-problem-at {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  opacity: 0.85;
+}
+/* ── The text's actions ──
+   Five tiles across the whole width of the page: each is the tonal square the settings rows carry with a short
+   caption under it — an icon alone is a guess. Equal columns, so the row reads as one bar of actions; the filled
+   check is the page's own, the four tonal ones are what may be done beside it. */
+.config-actions {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.config-act-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-inner);
+  background: none;
+  color: var(--on-surface);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+.config-act-sq {
+  display: inline-grid;
+  place-items: center;
+  width: var(--touch);
+  height: var(--touch);
+  border-radius: var(--radius-inner);
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+.config-act-btn-primary .config-act-sq {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.config-act-cap {
+  max-width: 100%;
+  font-size: 12px;
+  line-height: 1.2;
+  color: var(--on-surface-muted);
+  white-space: nowrap;
+}
+/* A tile with nothing to do — «Откатить» with the text as it came, or any of them while a request is on its way —
+   keeps its place and its square and reads quiet: a neutral ground and a muted mark, never a faded button that
+   looks broken. */
+.config-act-btn:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.config-act-btn:disabled .config-act-sq {
+  background: var(--surface-container-high);
+  color: var(--on-surface-muted);
+}
+/* A row that has nothing to do — «Откатить» with the text as it came — keeps its place and its size and only
+   reads quieter: the title fades, the square loses its tonal ground. Fading the whole row would look broken. */
+.config-act:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.config-act:disabled .config-act-title {
+  color: var(--on-surface-muted);
+}
+.config-act:disabled .config-act-square {
+  background: var(--surface-container-high);
+  color: var(--on-surface-muted);
+}
+/* «Сохранено в …»: the path is held to one line and cut, its whole length in the title. */
+.config-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--on-surface-muted);
+}
+.config-note > svg {
+  flex: none;
+  color: var(--status-ok-dot);
+}
+.config-note-text {
+  flex: none;
+}
+.config-path {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--on-surface);
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* ── «Простой»: the rules that are in force, and the way into their editor ──
+   The tabs and the pencil share one row, so the pencil keeps its place whether the card stands under it or not.
+   The card itself is only what the rules hold, and the whole of it is the way into the editor; with nothing to
+   say there is no card at all, and the sets follow the tabs. */
+.config-tabs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.config-tabs .config-seg {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+/* The way in: the set rows' square, tone and corners, so it reads as the same kind of action as their pencil. */
+.config-rules-edit {
+  flex: none;
+  border-radius: var(--radius-inner);
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+/* The card that used to summarise the rules is gone: the sets and the plus on the tab row are the tab's content. */
+.config-section-title {
+  font-size: 15px;
+  font-weight: var(--weight-medium);
+}
+/* ── The rules' own dialog ──
+   The fields, one under another, with the list's own height: three lines from the start and up to six before it
+   scrolls. `field-sizing` grows it with what is typed; a browser without it keeps the three rows and scrolls on. */
+.config-rule-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+/* The editor outgrows a phone's window once the file's lines and their notes are in it: the fields take the
+   scroll, the title and the pair «Отменить/Применить» stay where they were. */
+.dialog:has(.config-rule-form) {
+  overflow: hidden;
+}
+.dialog:has(.config-rule-form) .dialog-step {
+  flex: 1;
+  min-height: 0;
+}
+.dialog:has(.config-rule-form) .dialog-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.config-rule-form .field-label {
+  font-size: 13px;
+  font-weight: var(--weight-medium);
+  color: var(--on-surface);
+}
+.config-rule-input {
+  height: auto;
+  min-height: calc(3 * 1.45em + 20px);
+  max-height: calc(6 * 1.45em + 20px);
+  padding: 9px 13px;
+  border-radius: var(--radius-inner);
+  font-size: 13px;
+  line-height: 1.45;
+  field-sizing: content;
+  overflow-y: auto;
+  resize: none;
+  scrollbar-width: thin;
+}
+/* A set's name: one line in the lists' own inset and corners, so the dialog reads as a single form. */
+.config-rule-name {
+  flex: none;
+  min-width: 0;
+  height: 40px;
+  padding: 0 13px;
+  border-radius: var(--radius-inner);
+  font-size: 14px;
+}
+/* Its refusal belongs to that field: the gap above it is the dialog's, the one below is the lists'. */
+.config-rule-name-error {
+  margin-top: -6px;
+}
+/* ── The file: a settings row of its own ──
+   As «Обои» in the settings: the name and its line on the left, the tonal square on the right. The row itself is
+   the action — the square is its picture, so nothing interactive sits inside a control, and the keyboard's focus
+   lands on the row (its 2px primary outline is the page's own). */
+.config-act-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.config-act {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 64px;
+  padding: 10px 10px 10px 16px;
+  border: 0;
+  border-radius: var(--radius-inner);
+  background: var(--surface-container);
+  color: var(--on-surface);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms linear;
+}
+.config-act:not(:disabled):hover {
+  background: var(--surface-container-high);
+}
+.config-act-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.config-act-title {
+  font-size: 16px;
+  font-weight: var(--weight-medium);
+}
+.config-act-hint {
+  font-size: 13px;
+  color: var(--on-surface-muted);
+}
+/* The square of «Обои»' button: tonal ground, the lists' corners, and never squeezed by the line beside it. */
+.config-act-square {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--touch);
+  height: var(--touch);
+  border-radius: var(--radius-inner);
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+@media (prefers-reduced-motion: reduce) {
+  .config-act {
+    transition: none;
+  }
+}
+/* ── The named sets ── */
+.config-empty {
+  padding: 2px 0 0;
+  font-size: 13px;
+  color: var(--on-surface-muted);
+}
+/* The sets: at most three rows stand in the pane, the rest wait under the fade — the rules above and the save
+   action below keep their place whatever the number of sets. The height is counted from a row and a gap, so it
+   never drifts from the list it holds; with three or fewer there is nothing to scroll and no height of its own. */
+.config-sets {
+  position: relative;
+  min-width: 0;
+}
+.config-set-list {
+  --set-row: 64px;
+  --set-gap: 6px;
+  --set-rows: 3;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(var(--set-row) * var(--set-rows) + var(--set-gap) * (var(--set-rows) - 1));
+  /* The rows keep 4px of air from the bar and the frame; nothing is wider than the column, so no side bar. */
+  padding-inline: 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  border-radius: var(--radius-inner);
+}
+.config-set-list:focus-visible {
+  outline-offset: 0;
+}
+/* The bar of the page's scrollers — the sets' list and the dialogs' bodies: thin, rounded, no track and no
+   arrows, a muted thumb that brightens under the pointer. Chromium (and so Electron) takes the
+   ::-webkit-scrollbar path; the standard properties stand in for engines without it — set in Chromium they
+   would switch the custom bar off. */
+.config-set-list::-webkit-scrollbar,
+.dialog::-webkit-scrollbar,
+.dialog-body::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.config-set-list::-webkit-scrollbar-track,
+.dialog::-webkit-scrollbar-track,
+.dialog-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+/* Windows and Linux put stepper buttons at the rail's ends by default; these rails are only a thumb. */
+.config-set-list::-webkit-scrollbar-button,
+.dialog::-webkit-scrollbar-button,
+.dialog-body::-webkit-scrollbar-button {
+  display: none;
+}
+.config-set-list::-webkit-scrollbar-thumb,
+.dialog::-webkit-scrollbar-thumb,
+.dialog-body::-webkit-scrollbar-thumb {
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--on-surface-muted) 35%, transparent);
+}
+/* A thumb under the pointer brightens: the element's own :hover, as the thumb's pseudo-class is not matched. */
+.config-set-list:hover::-webkit-scrollbar-thumb,
+.dialog:hover::-webkit-scrollbar-thumb,
+.dialog-body:hover::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--on-surface-muted) 62%, transparent);
+}
+.config-set-list::-webkit-scrollbar-corner,
+.dialog::-webkit-scrollbar-corner,
+.dialog-body::-webkit-scrollbar-corner {
+  background: transparent;
+}
+@supports not selector(::-webkit-scrollbar) {
+  .config-set-list,
+  .dialog,
+  .dialog-body {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--on-surface-muted) 45%, transparent) transparent;
+  }
+}
+/* The list runs on below the frame: a short fade over the last row says «scroll», and it goes at the end. */
+.config-sets-more {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 14px;
+  border-radius: 0 0 var(--radius-inner) var(--radius-inner);
+  background: linear-gradient(to top, var(--surface-bright), transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms linear;
+}
+.config-sets-more-on {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .config-sets-more {
+    transition: none;
+  }
+}
+/* The row: the name and when it was saved on the left, the actions on the right. The set the
+   settings came from keeps a ground of its own, so the list says which one is in force. */
+/* A set is a settings row of the dialog: the name and its one line on the left, the square actions on
+   the right, on a ground of its own — as «Обои» stands in the settings. The set in force keeps a warmer
+   ground; its size and padding stay the same, so the list never jumps when another one is applied. */
+.config-set {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 10px 10px 10px 16px;
+  border-radius: var(--radius-inner);
+  background: var(--surface-container);
+}
+.config-set + .config-set {
+  margin-top: 6px;
+}
+.config-set-active {
+  background: color-mix(in srgb, var(--primary-container) 70%, var(--surface-container));
+}
+/* The row's left half is the action: a button stripped of its chrome, so the whole name and its
+   date take the click, while the row still reads as a settings row. */
+.config-set-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px;
+  margin: -4px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+/* A row is one target: the tint of a hovered row covers it whole — under the actions too — so the name and its
+   squares never read as two pieces cut apart. The set in force keeps its warmer ground, pointer or not. */
+.config-set:not(.config-set-active):has(.config-set-main:not(:disabled):hover) {
+  background: var(--surface-container-high);
+}
+.config-set-main:disabled {
+  cursor: default;
+  /* The set in force is not dimmed: its row already says so with the warm ground and the chip. */
+  opacity: 1;
+}
+/* The name and its «активен» share one line: the tag never drops to a line of its own while the
+   name has room, and the name gives way first. */
+.config-set-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.config-set-name {
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.config-set-meta {
+  font-size: 12px;
+  color: var(--on-surface-muted);
+}
+.config-set-tag {
+  flex: none;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+/* The row's actions: the same square, tonally grounded icon buttons the settings rows carry. */
+.config-set-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+.config-set-actions .icon-btn {
+  border-radius: var(--radius-inner);
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+/* The one destructive action keeps the tonal ground and its own word for a colour. */
+.config-set-actions .icon-btn-danger {
+  color: var(--danger-text);
+}
+/* «Сохранить текущее как…»: the field takes the room, the button stays its own size. */
+.config-save {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0 0;
+}
+/* The pair of the name's form takes the field's width, half each: «Сохранить» is the action, «Отмена» steps
+   back — and neither is a pill of its own size pushed to the left. */
+.config-save-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  min-width: 0;
+}
+.config-save-actions .btn {
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: 0 12px;
+}
+/* «Создать набор»: the card's one action, the width of the card, taller and with a larger mark — with or
+   without sets it is how the list grows. Tonal on purpose — «Готово» is the dialog's principal action. */
+.config-create-set {
+  align-self: stretch;
+  min-height: 48px;
+  padding: 0 20px;
+  border-radius: var(--radius-inner);
+  font-size: 16px;
+}
+.config-create-set svg {
+  width: 22px;
+  height: 22px;
+}
+/* The narrow window: the editor is the whole width, and a set's actions drop under its name instead of
+   squeezing it. */
+@media (max-width: 479px) {
+  /* The card's action keeps the full width, a step shorter and a step smaller. */
+  .config-create-set {
+    min-height: 44px;
+    font-size: 15px;
+  }
+  /* The five tiles give up a little: 36px squares, a 10px caption and a 4px gap. «Применить» is the widest of
+     the five and the pane is 278px here — at 10px with a hair of tracking every caption still fits its column
+     whole, and the row stays one line across the width. */
+  .config-actions {
+    gap: 4px;
+  }
+  .config-act-btn {
+    gap: 3px;
+  }
+  .config-act-sq {
+    width: 36px;
+    height: 36px;
+    border-radius: 12px;
+  }
+  .config-act-cap {
+    font-size: 10px;
+    letter-spacing: -0.02em;
+  }
+  /* One row more than the reserve counts on: the editor gives it back, so the actions stay in reach. */
+  .config-editor {
+    --config-editor-h: clamp(140px, calc(100vh - 496px), 460px);
+  }
+  /* A line about what just happened — a refusal or «Применено» — takes the room the static hint had: at this
+     width the result and the actions matter more than the description of the page. */
+  .config-pane:has(#config-panel-advanced:not([hidden]) :is(.config-problem, .config-note)) .config-hint {
+    display: none;
+  }
+  .config-set {
+    gap: 8px;
+    padding: 8px 8px 8px 12px;
+  }
+  /* The card gives up a little of its inset; the pencil is the set rows' 36px square at this width. */
+  .config-rules {
+    padding: 10px 12px 10px 14px;
+  }
+  .config-rules-edit {
+    width: 36px;
+    height: 36px;
+    border-radius: 12px;
+  }
+  /* The rules' dialog: its pair shares the width, and drops to a column when the two words no longer fit. */
+  .dialog:has(.config-rule-form) .dialog-actions .btn {
+    flex: 1 1 auto;
+  }
+  /* The file's rows and their squares, at the 36px the sets' actions take here: the line beside a square still
+     has the width of a phone to wrap in, and the square keeps its size. */
+  .config-act {
+    min-height: 56px;
+    gap: 8px;
+    padding: 8px 8px 8px 12px;
+  }
+  .config-act-square {
+    width: 36px;
+    height: 36px;
+    border-radius: 12px;
+  }
+  .config-act-title {
+    font-size: 15px;
+  }
+  .config-set-name {
+    font-size: 15px;
+  }
+  .config-set-actions {
+    gap: 4px;
+  }
+  .config-set-actions .icon-btn {
+    width: 36px;
+    height: 36px;
+    /* A square, not a circle: the radius stays a corner, as the 44px row's own. */
+    border-radius: 12px;
+  }
+  /* The name takes a line of its own, the pair keeps its size under it — nothing is squeezed or cut. */
+  /* The name's pair keeps half the width each, a step shorter on a phone. */
+  .config-save-actions .btn {
+    min-height: 44px;
+    padding: 0 10px;
+  }
+}
+
+/* The rules outgrow a phone's window: the body takes the scroll, the title and the buttons stay in
+   place — «Готово» is never below the fold, and the file page beside them keeps its own layout. */
+.dialog:has(.route-rules) {
+  overflow: hidden;
+}
+.dialog:has(.route-rules) .dialog-step {
+  flex: 1;
+  min-height: 0;
+}
+.dialog:has(.route-rules) .dialog-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* The rules' page of the «Маршрутизация» dialog: the column the dialog's body gave its two children
+   directly before the configuration page came beside it. Hidden, not unmounted: the rules keep their
+   own page, their draft and their scroll while the file page stands. */
+.route-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.route-rules[hidden] {
+  display: none;
+}

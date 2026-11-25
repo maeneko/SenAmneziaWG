@@ -681,7 +681,19 @@ export function SettingsTabs({ tab, experimental, onTab }: {
 }): React.JSX.Element {
   const TABS = tabsFor(experimental)
   const tabs = useRef<(HTMLButtonElement | null)[]>([])
+  const list = useRef<HTMLDivElement>(null)
   const active = shown(tab, experimental)
+
+  // Five labels outgrow the narrowest window: the row scrolls (app.css), and the chosen tab is brought into it.
+  useEffect(() => {
+    const box = list.current
+    const el = tabs.current[TABS.findIndex((t) => t.id === active)]
+    if (!box || !el) return
+    const left = el.offsetLeft
+    const right = left + el.offsetWidth
+    if (left < box.scrollLeft) box.scrollLeft = left
+    else if (right > box.scrollLeft + box.clientWidth) box.scrollLeft = right - box.clientWidth
+  }, [active, experimental])
 
   // WAI-ARIA tabs: arrows move between tabs (and select them), only the active one is in the Tab order.
   const onKeyDown = (e: React.KeyboardEvent): void => {
@@ -694,7 +706,7 @@ export function SettingsTabs({ tab, experimental, onTab }: {
   }
 
   return (
-    <div className="seg settings-tabs" role="tablist" aria-label="Разделы настроек" onKeyDown={onKeyDown}>
+    <div ref={list} className="seg settings-tabs" role="tablist" aria-label="Разделы настроек" onKeyDown={onKeyDown}>
       {TABS.map((t, i) => (
         <button
           key={t.id}

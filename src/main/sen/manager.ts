@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { accountName, hasAccessToken } from '../../shared/account'
-import { type KeyBindings, type KeyDevices, type MasterKeyPreview, type SubscriptionView, type Tunnel, outOfGrace } from '../../shared/types'
+import { type KeyBindings, type KeyDevices, type MasterKeyPreview, type SubscriptionLimits, type SubscriptionView, type Tunnel, outOfGrace } from '../../shared/types'
 import { logMessage } from '../../shared/errorCatalog'
 import {
   type SenAddr,
@@ -18,6 +18,7 @@ import { type SenResponse, type SenServer, type SenRequest, SenError } from './c
 import { configToParsed, parseSenConfig } from './config'
 import {
   type SenConfig,
+  type SenLimits,
   type SenServerConfig,
   type Subscription,
   authKeyId,
@@ -30,13 +31,22 @@ import {
   saveSubscription
 } from './store'
 
-/** How often every master key is asked for its settings, besides at start and before each connect. */
+/** How often every master key is asked for its settings, besides at start, before each connect and on a trigger. */
 export const POLL_MS = 15 * 60_000
 const FIRST_POLL_MS = 5_000
+/** The timer's gap wanders by this much each turn: computers started together do not ask in one second. */
+const POLL_JITTER = 0.1
+/** A wake, a focus and the timer may follow one another: a key's server is asked no more often than this. */
+const POLL_MIN_GAP_MS = 60_000
 /** A pasted link is peeked at while the person watches: better no number than a long wait for one. */
 const PEEK_MS = 4_000
 /** Before a connect the answer is worth having, but not worth keeping the person waiting for. */
 const BEFORE_CONNECT_MS = 5_000
+/**
+ * A refresh already on its way is worth waiting for — it is the answer this connect needs, and a `rekey` in it
+ * must land before the tunnel comes up. Past this the connect goes ahead on the saved settings, as it always did.
+ */
+const BEFORE_CONNECT_BUDGET_MS = 15_000
 /** A dead tunnel is fixed by fetching the settings, but not by hammering the server. */
 const STALE_RETRY_MS = 2 * 60_000
 
@@ -78,6 +88,14 @@ const b64 = (b: Buffer): string => b.toString('base64')
 const tunnelName = (keyName: string, servers: SenServerConfig[], s: SenServerConfig): string =>
   servers.length > 1 ? `${keyName} · ${s.name}` : s.name
 
+/** The stored limits for the window: seconds become ms there, the rest goes through as the server sent it. */
+const viewLimits = (l: SenLimits): SubscriptionLimits => ({
+  expiresAt: l.expiresAt === null ? null : l.expiresAt * 1000,
+  limitBytes: l.limitBytes,
+  usedBytes: l.usedBytes,
+  blocked: l.blocked
+})
+
 function parseHostPort(text: string): SenAddr | null {
   const i = text.lastIndexOf(':')
   const port = Number(text.slice(i + 1))
@@ -96,10 +114,15 @@ export class SenManager {
   private readonly pending = new Set<string>()
   /** One exchange with a given master key at a time: a refresh must not interleave with a rekey. */
   private readonly locks = new Map<string, Promise<unknown>>()
+  /** This key's settings exchange that is running right now, if any: a poll must not add another. */
+  private readonly inFlight = new Map<string, Promise<Outcome | 'failed'>>()
+  /** When the server was last asked for this key by a poll, whatever the answer. */
+  private readonly lastPoll = new Map<string, number>()
   private readonly lastStaleTry = new Map<string, number>()
   /** Keys taken off this computer after a 410, since the start: the record itself is gone with them. */
   private readonly revokedKeys: RevokedKey[] = []
   private timers: NodeJS.Timeout[] = []
+  private pollTimer: NodeJS.Timeout | null = null
 
   constructor(private readonly host: SenHost) {}
 
@@ -113,7 +136,8 @@ export class SenManager {
       pendingRev: this.pending.has(s.id),
       plain: !s.tls,
       checkedAt: s.checkedAt,
-      ...(s.login ? { login: s.login } : {})
+      ...(s.login ? { login: s.login } : {}),
+      ...(s.limits ? { limits: viewLimits(s.limits) } : {})
     }))
   }
 
@@ -235,6 +259,7 @@ export class SenManager {
         status: 'ok',
         checkedAt: this.host.now(),
         tunnels,
+        ...(cfg.limits ? { limits: cfg.limits } : {}),
         ...(login ? { login } : {})
       })
       if (login) this.adoptAccount(login)
@@ -359,7 +384,7 @@ export class SenManager {
    * the subscription's status.
    */
   async refresh(id: string, opts: { force?: boolean } = {}): Promise<Outcome | 'failed'> {
-    const result = await this.locked(id, async (): Promise<Outcome | 'failed'> => {
+    const settings = this.locked(id, async (): Promise<Outcome | 'failed'> => {
       const sub = getSubscription(id)
       if (!sub) return 'failed'
       try {
@@ -372,12 +397,21 @@ export class SenManager {
         return 'failed'
       }
     })
-    this.host.changed()
-    // Outside the lock: reconnecting comes back here for the settings (beforeConnect). A forced refresh is
-    // part of a connect that is being made anyway, and leaves that to its caller.
-    if (result === 'rekeyed' && !opts.force) await this.host.tunnels.reconnect().catch(() => {})
-    if (result === 'failed' && !opts.force) await this.lapse(id)
-    return result
+    // Named in the same tick it starts, and only until the settings are applied: a poll that follows sees this
+    // key's one exchange and adds nothing, and a connect waits for it instead of asking behind it. What comes
+    // after the lock — a reconnect — is not part of the exchange, so a connect it causes does not wait on itself.
+    this.inFlight.set(id, settings)
+    try {
+      const result = await settings
+      this.host.changed()
+      // Outside the lock: reconnecting comes back here for the settings (beforeConnect). A forced refresh is
+      // part of a connect that is being made anyway, and leaves that to its caller.
+      if (result === 'rekeyed' && !opts.force) await this.host.tunnels.reconnect().catch(() => {})
+      if (result === 'failed' && !opts.force) await this.lapse(id)
+      return result
+    } finally {
+      if (this.inFlight.get(id) === settings) this.inFlight.delete(id)
+    }
   }
 
   /**
@@ -445,6 +479,11 @@ export class SenManager {
     const own = (serverId: number) => sub.tunnels[serverId]
     const running = Object.values(sub.tunnels).some((t) => this.host.tunnels.isActive(t.tunnelId))
 
+    // Kept before the early return on an unchanged rev: `used_bytes` grows while the rev stays, so a refresh must
+    // still update it. An answer without the block clears the stored one — the server stopped limiting the key,
+    // or is older than the feature.
+    this.patch(id, { limits: incoming.limits })
+
     const known = new Set(cfg.servers.map((s) => s.id))
     const vanished = Object.keys(sub.tunnels).map(Number).filter((n) => !known.has(n))
 
@@ -474,6 +513,8 @@ export class SenManager {
       const pair = generateWgKeyPair()
       const res = await this.call(sub, 'POST', '/sub/v1/rekey', { pub_key: pair.publicKey })
       cfg = parseSenConfig(res.data.config)
+      // The rekey answer is the newer word on the plan; the limits of the config that asked for it are not kept.
+      this.patch(id, { limits: cfg.limits })
       privateKey = pair.privateKey
       rekeyed = true
     }
@@ -527,7 +568,12 @@ export class SenManager {
     const subId = listTunnels().find((t) => t.id === tunnelId)?.source?.subId
     const sub = subId ? getSubscription(subId) : undefined
     if (!sub || sub.status === 'revoked') return
-    await withTimeout(this.refresh(sub.id, { force: true }), BEFORE_CONNECT_MS)
+    // A poll may already have this key's answer on the way: it is the same request, so wait for it rather than
+    // put a second one behind it. That is what lets a `rekey` reach this connect before the tunnel comes up
+    // with the old key; a server that does not answer in the budget means the connect goes on what is saved.
+    const running = this.inFlight.get(sub.id)
+    if (running) await withTimeout(running.then(() => undefined, () => undefined), BEFORE_CONNECT_BUDGET_MS)
+    else await withTimeout(this.refresh(sub.id, { force: true }), BEFORE_CONNECT_MS)
     const now = getSubscription(sub.id)
     if (now && now.status !== 'revoked' && outOfGrace(now.checkedAt, this.host.now())) {
       throw new AppError('KEY-21', undefined, `Мастер-ключ «${now.name}»`)
@@ -563,11 +609,38 @@ export class SenManager {
 
   // ── Timers ──────────────────────────────────────────────────────────────
 
-  start(): void {
-    const all = (): void => {
-      for (const s of listSubscriptions()) if (s.status !== 'revoked') void this.refresh(s.id)
+  /**
+   * Asks every key's server for its settings now: the timer, a window coming forward, the computer waking, the
+   * network coming back. A key is asked at most once a minute and never while an exchange with it is under way,
+   * so several triggers in a row cost one request. `reason` is the journal's word for what caused it, and only
+   * a request actually sent is written there.
+   */
+  async pollNow(reason: string): Promise<void> {
+    const now = this.host.now()
+    const asked: string[] = []
+    const runs: Promise<Outcome | 'failed'>[] = []
+    for (const sub of listSubscriptions()) {
+      if (sub.status === 'revoked') continue
+      if (this.inFlight.has(sub.id)) continue
+      if (now - (this.lastPoll.get(sub.id) ?? 0) < POLL_MIN_GAP_MS) continue
+      this.lastPoll.set(sub.id, now)
+      asked.push(`«${sub.name}»`)
+      runs.push(this.refresh(sub.id))
     }
-    this.timers = [setTimeout(all, FIRST_POLL_MS).unref(), setInterval(all, POLL_MS).unref()]
+    if (asked.length) this.host.log.info(`Обновление мастер-ключей (${reason}): ${asked.join(', ')}`)
+    await Promise.allSettled(runs)
+  }
+
+  start(): void {
+    this.timers = [setTimeout(() => this.turn(), FIRST_POLL_MS).unref()]
+  }
+
+  /** The timer's own turn, with a fresh gap every time: a fixed `setInterval` would ask at the same second forever. */
+  private turn(): void {
+    void this.pollNow('плановая проверка')
+    const spread = POLL_MS * POLL_JITTER
+    this.pollTimer = setTimeout(() => this.turn(), Math.round(POLL_MS - spread + Math.random() * spread * 2))
+    this.pollTimer.unref()
   }
 
   dispose(): void {
@@ -575,6 +648,8 @@ export class SenManager {
       clearTimeout(t)
       clearInterval(t)
     }
+    if (this.pollTimer) clearTimeout(this.pollTimer)
+    this.pollTimer = null
     this.timers = []
   }
 

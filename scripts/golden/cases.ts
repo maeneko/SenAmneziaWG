@@ -313,22 +313,33 @@ function buildRoutingGolden(): unknown {
   const nets = ['10.0.0.0/8', '10.0.0.0/7', '10.0.0.1', '2001:DB8::/32', '2001:db8::/15', '::1', '1.2.3.4/33', '1.2.3.4/x', '1.2.3.4/', 'abc', '256.1.1.1', 'fe80::1%eth0', '192.168.0.0/16 ']
   const settings: Record<string, RoutingSettings> = {
     defaults: ROUTING_DEFAULTS,
-    simpleExcept: R({ simple: { kind: 'except', sites: 'ozon.ru\nhttps://www.ozone.ru/x' } }),
-    simpleOnly: R({ simple: { kind: 'only', sites: 'youtube.com, googlevideo.com' } }),
-    simpleBlock: R({ simple: { kind: 'block', sites: 'doubleclick.net' } }),
-    simpleEmpty: R({ simple: { kind: 'only', sites: '' } }),
-    lists: R({ mode: 'lists', final: 'direct', name: 'Мой набор', proxy: 'suffix:youtube.com\ndomain:nura.eco\nsuffix:youtube.com', direct: 'regex:\\.(ru|su)$', block: 'keyword:adservice' }),
-    listsInert: R({ mode: 'lists', final: 'proxy', proxy: 'suffix:a.com' }),
-    listsInertDirect: R({ mode: 'lists', final: 'direct', direct: 'suffix:a.com' }),
-    apps: R({ mode: 'lists', final: 'direct', proxy: 'processName:org.telegram.messenger\nprocessPath:/x/y\nruleset:geoip-ru\nip:203.0.113.0/24' }),
-    onlyApps: R({ mode: 'lists', final: 'proxy', proxy: 'processName:a.b' }),
+    simpleExcept: R({ simple: { kind: 'except', sites: ['ozon.ru', 'https://www.ozone.ru/x'] } }),
+    simpleOnly: R({ simple: { kind: 'only', sites: ['youtube.com, googlevideo.com'] } }),
+    simpleBlock: R({ simple: { kind: 'block', sites: ['doubleclick.net'] } }),
+    simpleEmpty: R({ simple: { kind: 'only', sites: [] } }),
+    lists: R({
+      mode: 'lists',
+      final: 'direct',
+      name: 'Мой набор',
+      through: { sites: ['suffix:youtube.com', 'domain:nura.eco', 'suffix:youtube.com'], apps: [] },
+      bypass: { sites: ['regex:\\.(ru|su)$'], apps: [] },
+      block: { sites: ['keyword:adservice'] }
+    }),
+    listsInert: R({ mode: 'lists', final: 'proxy', through: { sites: ['suffix:a.com'], apps: [] } }),
+    listsInertDirect: R({ mode: 'lists', final: 'direct', bypass: { sites: ['suffix:a.com'], apps: [] } }),
+    apps: R({
+      mode: 'lists',
+      final: 'direct',
+      through: { sites: ['processPath:/x/y', 'ruleset:geoip-ru', 'ip:203.0.113.0/24'], apps: ['org.telegram.messenger'] }
+    }),
+    onlyApps: R({ mode: 'lists', final: 'proxy', through: { sites: [], apps: ['a.b'] } }),
     rules: R({
       mode: 'rules',
       final: 'direct',
       rules: [
-        { name: 'A', action: 'block', lines: 'suffix:ads.example.com', enabled: true },
-        { name: 'B', action: 'proxy', lines: 'suffix:example.com\nip:10.1.0.0/16', enabled: true },
-        { name: 'C', action: 'direct', lines: 'suffix:off.example.com', enabled: false }
+        { name: 'A', action: 'block', lines: ['suffix:ads.example.com'], enabled: true },
+        { name: 'B', action: 'proxy', lines: ['suffix:example.com', 'ip:10.1.0.0/16'], enabled: true },
+        { name: 'C', action: 'direct', lines: ['suffix:off.example.com'], enabled: false }
       ]
     })
   }
@@ -341,7 +352,16 @@ function buildRoutingGolden(): unknown {
     { final: 'direct', proxy: '', direct: '', block: '', rules: [{ action: 'x', lines: '' }] },
     { final: 'direct', proxy: '', direct: '', block: '', simple: { kind: 'only', sites: 'a.com' } },
     { final: 'direct', proxy: '', direct: '', block: '', simple: { kind: 'zzz', sites: 'a.com' } },
-    { final: 'direct', proxy: '', direct: '', block: '', simple: { kind: 'only', sites: 'ip:1.2.3.4' } }
+    { final: 'direct', proxy: '', direct: '', block: '', simple: { kind: 'only', sites: 'ip:1.2.3.4' } },
+    {
+      final: 'proxy',
+      mode: 'lists',
+      simple: { kind: 'except', sites: [] },
+      through: { sites: ['suffix:a.com', 'processName:spotify'], apps: [] },
+      bypass: { sites: ['ozon.ru'], apps: [] },
+      block: { sites: [] },
+      rules: [{ name: ' ', action: 'direct', lines: ['domain:x.org'], enabled: false }]
+    }
   ]
   return {
     lines: lines.map((l) => ({ input: l, result: parseRoutingLine(l) })),

@@ -7,6 +7,7 @@ import { LogsView } from './components/LogsView'
 import { Brand } from './components/Brand'
 import { RemoveScreen } from './components/RemoveScreen'
 import { SettingsTabs, SettingsView } from './components/SettingsView'
+import { ConfigView, type ConfigViewMode } from './components/ConfigView'
 import { Welcome } from './components/Welcome'
 import { BottomNav, type View } from './components/BottomNav'
 import { KeyView } from './components/KeyView'
@@ -36,7 +37,7 @@ import { errorText } from './lib/errors'
 import { syncDevices } from './lib/keyDevices'
 import { syncProfiles } from './lib/profiles'
 import type { PingModel } from './lib/ping'
-import { routingKey, routingSummary } from '@shared/routingRules'
+import { routingKey, routingSummary, sanitizeRouting } from '@shared/routingRules'
 import { readSettingsTab, writeSettingsTab, type SettingsTab } from './lib/settingsTab'
 import { Wallpaper } from './components/Wallpaper'
 import { UiModeContext } from './components/ui'
@@ -157,14 +158,41 @@ export default function App(): React.JSX.Element {
   }, [updatedTo])
   const [notice, setNotice] = useState<string | null>(null)
   // «Что идёт через VPN»: the chip on the main screen opens the editor; a list changed while connected waits for a new connection.
+  // «Конфигурация» is the same dialog's other page: the `routing` part of the settings file, as the JSON it is saved as.
   const routingOptions = useRoutingOptions()
   const [splitOpen, setSplitOpen] = useState(false)
+  /** The dialog shows its file page instead of the rules. */
+  const [splitConfig, setSplitConfig] = useState(false)
+  /** The set the rules in force came from: the chip under the ring says so, and goes when there is none. */
+  const [activeSet, setActiveSet] = useState<string | null>(null)
+  /** The page's tab, kept while the app runs: «Простой» until the person moves to the text, and that one after. */
+  const [configMode, setConfigMode] = useState<ConfigViewMode>('simple')
+  // «Набор: …»: read on the way in, and again whenever the rules change or the dialog closes on new ones.
+  useEffect(() => {
+    let alive = true
+    void window.awg.configActive().then(
+      (name) => alive && setActiveSet(name),
+      () => alive && setActiveSet(null)
+    )
+    return () => {
+      alive = false
+    }
+  }, [ui.routing, splitOpen])
+  /** Raised when the rules come back from the file page: the rules' own editor starts afresh on them. */
+  const [routingRev, setRoutingRev] = useState(0)
   const [splitStale, setSplitStale] = useState(false)
   const splitAtOpen = useRef('')
   const connectedNow = state?.activeId ?? null
   useEffect(() => {
     if (connectedNow === null) setSplitStale(false)
   }, [connectedNow])
+  // The lab's panel (src/renderer/demo) raises the one warning this screen keeps in its own state: the rules changed
+  // while the routing editor was open. Only the lab sends this.
+  useEffect(() => {
+    const onPlate = (e: Event): void => setSplitStale(Boolean((e as CustomEvent<boolean>).detail))
+    window.addEventListener('awg-lab-plate', onPlate)
+    return () => window.removeEventListener('awg-lab-plate', onPlate)
+  }, [])
   // Tied to the server it was measured on, so switching servers does not carry the number over.
   const [ping, setPing] = useState<{ id: string; ms: number | null } | null>(null)
   const [pinging, setPinging] = useState(false)
@@ -184,7 +212,6 @@ export default function App(): React.JSX.Element {
     }
     return readSettingsTab()
   })
-
   // A system notification opens the section it is about: the update card is on «Приложение», a notice
   // about the subscription on «Профиль» (main/index.ts, systemNotices.ts). Show the window — the lab's
   // `awgReveal(view)` stands in for the operating system's click.
@@ -400,7 +427,19 @@ export default function App(): React.JSX.Element {
   const routing = routingSummary(ui.routing, routingOptions?.caps)
   const openSplit = (): void => {
     splitAtOpen.current = routingKey(ui.routing)
+    setSplitConfig(false)
     setSplitOpen(true)
+  }
+  /* The rules' own text, applied from the dialog's file page: the page's lists read the new `routing` at once,
+     without a restart and without a second write of our own (the page writes, this mirrors it). */
+  // A plain function, not a hook: it stands below the early returns, where hooks may not be declared.
+  // The rules' editor keeps its own draft while the dialog stands, so a change made in the file is handed to
+  // it as a new mount — otherwise it would go on showing the rules it opened with.
+  const adoptRouting = (routing: unknown): void => {
+    const clean = sanitizeRouting(routing)
+    if (!clean || routingKey(clean) === routingKey(ui.routing)) return
+    setUi({ routing: clean })
+    setRoutingRev((n) => n + 1)
   }
   const closeSplit = (): void => {
     setSplitOpen(false)
@@ -469,9 +508,26 @@ export default function App(): React.JSX.Element {
       usage={atTop ? usageNode : undefined}
       extra={
         routingOptions?.can ? (
-          <button type="button" className={`split-chip${routing.on ? ' split-chip-on' : ''}`} aria-haspopup="dialog" onClick={openSplit}>
+          /* One chip, two facts: what the rules do, and the set they came from — after a dot, quieter. */
+          <button
+            type="button"
+            className={`split-chip${routing.on ? ' split-chip-on' : ''}`}
+            aria-haspopup="dialog"
+            title={activeSet === null ? undefined : `${routing.text}, набор «${activeSet}»`}
+            aria-label={activeSet === null ? undefined : `${routing.text}, набор «${activeSet}»`}
+            onClick={openSplit}
+          >
             <Icon name="shield" size={16} />
-            <span>{routing.text}</span>
+            <span className="split-chip-text">{routing.text}</span>
+            {activeSet !== null && (
+              <>
+                <span className="split-chip-divider" aria-hidden="true" />
+                <span className="split-chip-set">
+                  <span className="split-chip-set-label">Набор:</span>
+                  <span className="split-chip-name">{activeSet}</span>
+                </span>
+              </>
+            )}
           </button>
         ) : undefined
       }
@@ -537,8 +593,9 @@ export default function App(): React.JSX.Element {
               {/* Every split names its summoned list through this pass-through slot: the component
                   that owns the list portals its h2 in, and the header lays it out as its own. */}
               <div id="pane-name" className="pane-name-slot" />
-              {/* The split's servers pane names itself in the header when its list is summoned. */}
-              {splitWide && picking && <h2 className="pane-title">Серверы</h2>}
+              {/* The bell and the page's action, right after the name on the wide tablet header (app.css keeps them
+                  there); on a phone the brand's own room pushes them to the window's right end. */}
+              <Notices notices={notices} onNavigate={navigate} />
               {view === 'tunnels' && tunnels.length > 0 &&
                 (narrow ? (
                   <IconButton
@@ -552,6 +609,9 @@ export default function App(): React.JSX.Element {
                     Добавить сервер
                   </Button>
                 ))}
+              {/* The split's servers pane names itself in the header when its list is summoned; its own margin takes
+                  the row's free room, so the title stays at the right edge. */}
+              {splitWide && picking && <h2 className="pane-title">Серверы</h2>}
             </header>
             {/* In the modern interface the sections ride the bottom bar (the navigator's own stage),
                 so the top row of tabs lives in the legacy one alone. */}
@@ -585,17 +645,25 @@ export default function App(): React.JSX.Element {
                         Прошлое подключение завершилось без отключения — его DNS и маршрут до сервера могут быть ещё
                         применены.
                       </span>
-                      <Button variant="tonal" disabled={busy} onClick={() => void run(() => window.awg.cleanup())}>
-                        Восстановить сеть
-                      </Button>
+                      <IconButton
+                        icon="refresh"
+                        className="notice-action"
+                        label="Восстановить сеть"
+                        disabled={busy}
+                        onClick={() => void run(() => window.awg.cleanup())}
+                      />
                     </div>
                   )}
                   {state.degraded && activeId && (
                     <div className="notice notice-warn" role="alert">
                       <span>{state.degraded}.</span>
-                      <Button variant="tonal" disabled={busy} onClick={() => void run(() => window.awg.reconnect())}>
-                        Переподключиться
-                      </Button>
+                      <IconButton
+                        icon="power"
+                        className="notice-action"
+                        label="Переподключиться"
+                        disabled={busy}
+                        onClick={() => void run(() => window.awg.reconnect())}
+                      />
                     </div>
                   )}
                   {currentSub?.status === 'revoked' && (
@@ -604,32 +672,40 @@ export default function App(): React.JSX.Element {
                         Сервер больше не признаёт это устройство: мастер-ключ «{currentSub.name}» отозван или устройство
                         удалено в панели. Если это не так, проверьте время на компьютере.
                       </span>
-                      <Button variant="tonal" disabled={busy} onClick={() => void run(() => window.awg.refreshSubscription(currentSub.id))}>
-                        Проверить снова
-                      </Button>
+                      <IconButton
+                        icon="refresh"
+                        className="notice-action"
+                        label="Проверить снова"
+                        disabled={busy}
+                        onClick={() => void run(() => window.awg.refreshSubscription(currentSub.id))}
+                      />
                     </div>
                   )}
                   {currentSub?.pendingRev && activeId === current?.id && !state.degraded && (
                     <div className="notice notice-warn" role="status">
                       <span>Сервер обновил настройки. Они применятся при следующем подключении.</span>
-                      <Button variant="tonal" disabled={busy} onClick={() => void run(() => window.awg.reconnect())}>
-                        Переподключиться
-                      </Button>
+                      <IconButton
+                        icon="power"
+                        className="notice-action"
+                        label="Переподключиться"
+                        disabled={busy}
+                        onClick={() => void run(() => window.awg.reconnect())}
+                      />
                     </div>
                   )}
                   {splitStale && activeId && (
                     <div className="notice notice-warn" role="status">
                       <span>Правила маршрутизации изменены. Они применятся при переподключении.</span>
-                      <Button
-                        variant="tonal"
+                      <IconButton
+                        icon="power"
+                        className="notice-action"
+                        label="Переподключиться"
                         disabled={busy}
                         onClick={() => {
                           setSplitStale(false)
                           void run(() => window.awg.reconnect())
                         }}
-                      >
-                        Переподключиться
-                      </Button>
+                      />
                     </div>
                   )}
                   {notice && (
@@ -638,19 +714,6 @@ export default function App(): React.JSX.Element {
                       <IconButton icon="close" label="Закрыть сообщение" onClick={() => setNotice(null)} />
                     </div>
                   )}
-                  {/* After the warnings: under them when there are any, over the page's free top otherwise. */}
-                  <Notices
-                    notices={notices}
-                    onNavigate={navigate}
-                    inline={
-                      (state.needsCleanup && !activeId) ||
-                      Boolean(state.degraded && activeId) ||
-                      currentSub?.status === 'revoked' ||
-                      Boolean(currentSub?.pendingRev && activeId === current?.id && !state.degraded) ||
-                      Boolean(splitStale && activeId) ||
-                      notice !== null
-                    }
-                  />
                   {splitTunnels ? null : list}
                 </>
               )}
@@ -736,15 +799,43 @@ export default function App(): React.JSX.Element {
         <Dialog
           title="Маршрутизация"
           fluid
-          onClose={closeSplit}
+          onClose={() => {
+            setSplitConfig(false)
+            closeSplit()
+          }}
           actions={
-            <Button variant="tonal" onClick={closeSplit}>
-              Готово
-            </Button>
+            <>
+              <Button
+                variant="text"
+                icon={splitConfig ? 'back' : 'logs'}
+                onClick={() => setSplitConfig(!splitConfig)}
+              >
+                {splitConfig ? 'К правилам' : 'Конфигурация'}
+              </Button>
+              <Button
+                variant="tonal"
+                onClick={() => {
+                  setSplitConfig(false)
+                  closeSplit()
+                }}
+              >
+                Готово
+              </Button>
+            </>
           }
         >
-          <p className="hint">Что идёт через VPN, что напрямую, а что не открывается. Применяется при следующем подключении; уже открытые сайты нужно перезагрузить.</p>
-          <RoutingEditor settings={ui} onChange={setUi} idPrefix="home-routing" caps={routingOptions?.caps ?? { process: false, ruleset: false }} />
+          {/* The rules keep their own state while the file page stands: the page is hidden, not unmounted. */}
+          <div className="route-rules" hidden={splitConfig}>
+            <p className="hint">Что через VPN, что напрямую, что не открывается. Применится при следующем подключении; открытые сайты перезагрузите.</p>
+            <RoutingEditor
+              key={routingRev}
+              settings={ui}
+              onChange={setUi}
+              idPrefix="home-routing"
+              caps={routingOptions?.caps ?? { process: false, ruleset: false }}
+            />
+          </div>
+          {splitConfig && <ConfigView initialMode={configMode} onModeChange={setConfigMode} onRouting={adoptRouting} />}
         </Dialog>
       )}
 

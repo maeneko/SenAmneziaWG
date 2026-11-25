@@ -19,6 +19,17 @@ export interface Settings extends UiSettings {
   interfaceModeChosen: boolean
 }
 
+/**
+ * The part of the settings only main writes. They are read from the file, never from a text pasted in the window,
+ * so a pasted text cannot forge which server was last used or which notices were already shown.
+ */
+interface MainOwnedSettings {
+  lastTunnelId: string | null
+  dismissedNotices: string[]
+  notifiedNotices: string[]
+  notifiedUpdate: string | null
+}
+
 const DEFAULTS: Settings = {
   diagnostics: false,
   lastTunnelId: null,
@@ -28,42 +39,72 @@ const DEFAULTS: Settings = {
   interfaceModeChosen: false,
   ...UI_DEFAULTS
 }
+
 const path = (): string => join(app.getPath('userData'), 'settings.json')
 
-export function loadSettings(): Settings {
-  try {
-    const raw = JSON.parse(readFileSync(path(), 'utf8')) as Partial<Settings>
-    const ui = sanitizeUiSettings(raw)
-    // A hand-edited or older file must not put unknown values into the UI.
-    return {
-      ...DEFAULTS,
-      diagnostics: raw.diagnostics === true,
-      lastTunnelId: typeof raw.lastTunnelId === 'string' ? raw.lastTunnelId : null,
-      dismissedNotices: Array.isArray(raw.dismissedNotices) ? raw.dismissedNotices.filter((id): id is string => typeof id === 'string') : [],
-      notifiedNotices: Array.isArray(raw.notifiedNotices) ? raw.notifiedNotices.filter((id): id is string => typeof id === 'string') : [],
-      notifiedUpdate: typeof raw.notifiedUpdate === 'string' ? raw.notifiedUpdate : null,
-      interfaceModeChosen: raw.interfaceModeChosen === true,
-      ...ui,
-      // After an update the shell opens on the modern default unless the person picked otherwise.
-      interfaceMode: interfaceModeFor(ui.interfaceMode, raw.interfaceModeChosen === true)
-    }
-  } catch {
-    return { ...DEFAULTS }
+/** The settings file, for the copy taken before a routing change. */
+export const settingsPath = (): string => path()
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** The main-owned values of the settings in use, as read from the file. */
+const mainOwnedFrom = (raw: Record<string, unknown>): MainOwnedSettings => ({
+  lastTunnelId: typeof raw.lastTunnelId === 'string' ? raw.lastTunnelId : null,
+  dismissedNotices: Array.isArray(raw.dismissedNotices) ? raw.dismissedNotices.filter((id): id is string => typeof id === 'string') : [],
+  notifiedNotices: Array.isArray(raw.notifiedNotices) ? raw.notifiedNotices.filter((id): id is string => typeof id === 'string') : [],
+  notifiedUpdate: typeof raw.notifiedUpdate === 'string' ? raw.notifiedUpdate : null
+})
+
+/**
+ * A settings object as the application may use it: unknown keys are dropped and wrong types fall back to the
+ * defaults. The main-owned keys are read from the same object, as the file is the only writer of them.
+ */
+export function sanitizeSettings(input: unknown): Settings {
+  const raw = isRecord(input) ? input : {}
+  const ui = sanitizeUiSettings(raw)
+  return {
+    ...DEFAULTS,
+    diagnostics: raw.diagnostics === true,
+    ...mainOwnedFrom(raw),
+    interfaceModeChosen: raw.interfaceModeChosen === true,
+    ...ui,
+    // After an update the shell opens on the modern default unless the person picked otherwise.
+    interfaceMode: interfaceModeFor(ui.interfaceMode, raw.interfaceModeChosen === true)
   }
 }
 
-export function saveSettings(patch: Partial<Settings>): Settings {
-  const next = { ...loadSettings(), ...patch }
+export function loadSettings(): Settings {
+  try {
+    // A hand-edited or older file must not put unknown values into the UI.
+    return sanitizeSettings(JSON.parse(readFileSync(path(), 'utf8')))
+  } catch {
+    return sanitizeSettings({})
+  }
+}
+
+/** Writes an arbitrary settings object, every key it carries kept: «Применить» in «Конфигурация» replaces `routing` alone. */
+export function writeSettingsFile(raw: Record<string, unknown>): void {
   mkdirSync(app.getPath('userData'), { recursive: true })
-  writeFileSync(`${path()}.tmp`, JSON.stringify(next, null, 2))
+  writeFileSync(`${path()}.tmp`, JSON.stringify(raw, null, 2))
   renameSync(`${path()}.tmp`, path())
+}
+
+/** Writes the whole file at once: a reader never sees half of it. */
+export function writeSettings(next: Settings): Settings {
+  writeSettingsFile(next as unknown as Record<string, unknown>)
   return next
+}
+
+export function saveSettings(patch: Partial<Settings>): Settings {
+  return writeSettings({ ...loadSettings(), ...patch })
 }
 
 /** «Нет, стереть» on removal. */
 export function forgetSettings(): void {
   rmSync(path(), { force: true })
   rmSync(`${path()}.tmp`, { force: true })
+  rmSync(`${path()}.bak`, { force: true })
 }
 
 export function loadUiSettings(): UiSettings {

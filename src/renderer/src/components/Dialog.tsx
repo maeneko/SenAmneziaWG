@@ -42,6 +42,22 @@ const EXIT_MS = 200
 const HEIGHT_MS = 320
 const HEIGHT_EASE = 'cubic-bezier(0.2, 0, 0, 1)'
 
+/**
+ * The dialog on top of the stack. A dialog opened over another («Удалить набор?» over «Маршрутизация», the rules'
+ * editor over «Конфигурация») is a later portal, so it is the last scrim in the page: Escape and Tab are its own,
+ * and the one underneath keeps both its place and its focus. A scrim on its way out does not count.
+ */
+function isTopmost(el: HTMLElement): boolean {
+  const scrim = el.closest('.scrim-dialog')
+  if (!scrim) return false
+  const dialogs = document.querySelectorAll<HTMLElement>('.scrim-dialog')
+  for (let i = dialogs.length - 1; i >= 0; i--) {
+    if (dialogs[i].classList.contains('scrim-dialog-out')) continue
+    return dialogs[i] === scrim
+  }
+  return false
+}
+
 /** `out`: the old step on its way out; `in`: the new one arriving; `still`: nothing moving (and the first one). */
 type Phase = 'still' | 'out' | 'in'
 
@@ -179,6 +195,7 @@ export function Dialog({ title, onClose, children, actions, step, animateClose, 
     if (!ref.current?.contains(document.activeElement)) ref.current?.querySelector<HTMLElement>('textarea, input, button')?.focus()
 
     const onKey = (e: KeyboardEvent): void => {
+      if (!ref.current || !isTopmost(ref.current)) return
       if (e.key === 'Escape') dismissRef.current()
       if (e.key !== 'Tab' || !ref.current) return
       // Keep focus inside the modal.

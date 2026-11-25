@@ -1,3 +1,4 @@
+import type { ConfigExportResult, ConfigFileResult, ConfigResult, ConfigState } from './configBundle'
 import type { UiSettings } from './uiSettings'
 
 export type TunnelStatus = 'down' | 'connecting' | 'up' | 'error'
@@ -53,6 +54,24 @@ export interface TunnelSource {
  */
 export type SubscriptionStatus = 'ok' | 'offline' | 'revoked'
 
+/** Why the key's server holds it: the period ran out, the traffic ran out, a person blocked it, or it was blocked through the API. */
+export type SubscriptionBlock = 'expired' | 'traffic' | 'manual' | 'api'
+
+/**
+ * What the key's server says about its plan: when the paid period ends and how much traffic it allows. Sent only by a
+ * server that limits the key (`GET /sub/v1/config`); a plain `vpn://` key and an older server say nothing at all.
+ */
+export interface SubscriptionLimits {
+  /** Epoch ms the period ends (the server's `expires_at`, unix seconds); null — no end. */
+  expiresAt: number | null
+  /** Bytes the key may pass; null — no limit. */
+  limitBytes: number | null
+  /** Bytes passed since the last reset, both directions; null — the server did not say. */
+  usedBytes: number | null
+  /** Why the key is blocked, as the server names it; null — it works. */
+  blocked: SubscriptionBlock | null
+}
+
 /** A sen:// master key as the UI sees it: no secrets, no addresses to poll. */
 export interface SubscriptionView {
   id: string
@@ -66,6 +85,8 @@ export interface SubscriptionView {
   checkedAt: number
   /** The MA7 account the link was issued to (`sen://…#ma7_xxxxxx`); it opens «Профиль». */
   login?: string
+  /** The plan's end and traffic, from the last answer that carried them: absent while the server limits nothing. */
+  limits?: SubscriptionLimits
 }
 
 /**
@@ -398,6 +419,27 @@ export interface AwgApi {
   getPywal(): Promise<PywalPalette | null>
   getUiSettings(): Promise<UiSettings>
   setUiSettings(patch: Partial<UiSettings>): Promise<UiSettings>
+  /** «Маршрутизация → Конфигурация»: the routing rules as the editor shows them, the named sets, and which one is active. */
+  configState(): Promise<ConfigState>
+  /** The name of the set the current routing came from, or null when it came from the editor or a file. */
+  configActive(): Promise<string | null>
+  /** «Применить»: the edited rules replace `settings.routing`; every other key of the settings file stays as it was. */
+  applyConfigJson(json: string): Promise<ConfigResult>
+  /** «Экспорт»: the routing rules in one file, through a save dialog. */
+  exportConfig(): Promise<ConfigExportResult>
+  /** «Импорт»: a routing file picked through an open dialog, applied like the editor's text. */
+  importConfig(): Promise<ConfigResult>
+  /** «Загрузить файл…»: the picked file's text for the editor; nothing is applied until «Применить». */
+  configLoadFile(): Promise<ConfigFileResult>
+  /** «Сохранить текущее как…»: the current routing becomes a named set. */
+  saveConfigProfile(name: string): Promise<ConfigResult>
+  /** «Применить» on a set: its routing replaces the current one and it becomes the active set. */
+  applyConfigProfile(name: string): Promise<ConfigResult>
+  /** Replaces the set's routing with `json`, renames it if `to` differs, and makes it the one in force. */
+  configProfileSet(from: string, to: string, json: string): Promise<ConfigResult>
+  renameConfigProfile(from: string, to: string): Promise<ConfigResult>
+  /** Removes a set; the routing in use stays as it is. */
+  deleteConfigProfile(name: string): Promise<ConfigResult>
   onState(cb: (state: AppState) => void): () => void
   getLogs(): Promise<LogEntry[]>
   clearLogs(): Promise<void>
@@ -658,6 +700,17 @@ export const IPC = {
   getPywal: 'pywal:get',
   getUiSettings: 'settings:ui-get',
   setUiSettings: 'settings:ui-set',
+  configState: 'config:state',
+  configActive: 'config:active',
+  applyConfigJson: 'config:apply-json',
+  exportConfig: 'config:export',
+  importConfig: 'config:import',
+  configLoadFile: 'config:load-file',
+  saveConfigProfile: 'config:profile-save',
+  applyConfigProfile: 'config:profile-apply',
+  configProfileSet: 'config:profile-set',
+  renameConfigProfile: 'config:profile-rename',
+  deleteConfigProfile: 'config:profile-delete',
   stateEvent: 'state:event',
   getLogs: 'logs:get',
   clearLogs: 'logs:clear',

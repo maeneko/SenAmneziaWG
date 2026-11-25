@@ -23,7 +23,8 @@ import { describeSystem } from './systemInfo'
 import { describeDevice, startCpuSampler } from './deviceInfo'
 import { Logger, RepeatFilter, formatEntries, parseDaemonLine } from './logger'
 import { readPywal } from './pywal'
-import { loadSettings, loadUiSettings, saveSettings } from './settings'
+import { loadSettings, loadUiSettings, saveSettings, writeSettingsFile } from './settings'
+import { ConfigService } from './config/service'
 import { resolveRouting } from '../shared/routingRules'
 import { resolveDns, sanitizeUiSettings } from '../shared/uiSettings'
 import { listTunnels, removeTunnel, saveTunnel, useKeyVault } from './store'
@@ -89,11 +90,20 @@ let backend: Backend
 let tray: AppTray | null = null
 /** Set by before-quit: from then on a close is a close, whoever asked for the quit (tray, update, removal). */
 let quitting = false
+/** The pending «all windows have been focused for a moment» refresh of the master keys. */
+let focusPoll: NodeJS.Timeout | null = null
 /**
  * The window shows the application, not the setup screen: only then does closing it leave the process
  * running. During an install a close still means «stop».
  */
 let appShown = false
+
+/** A window coming forward starts this soon after the last one did: switching between windows is one trigger. */
+const FOCUS_POLL_MS = 2_500
+/** On waking, the network needs a moment to come back before the key servers can be asked anything. */
+const RESUME_POLL_MS = 3_000
+/** The main process has no «network came back» event: this often is enough to hear it without a real cost. */
+const NET_WATCH_MS = 30_000
 
 /** Where the application's pushes go: its window, or — after a setup — the view laid over that window. */
 const ui = (): WebContents | undefined => (appView ?? window)?.webContents
@@ -482,6 +492,50 @@ function registerIpc(): void {
   handle(IPC.getState, () => manager.snapshot())
   handle(IPC.previewLink, (_e, link: string) => parse(link))
 
+  /**
+   * «Маршрутизация → Конфигурация»: the `routing` rules as text, the named sets beside them, and the one file that
+   * carries the rules. Every apply replaces `routing` alone in settings.json and leaves the previous file in
+   * settings.json.bak; the rest of the settings is not this screen's to change.
+   */
+  const config = new ConfigService({
+    dir: app.getPath('userData'),
+    load: loadSettings,
+    write: writeSettingsFile,
+    changed: () => ui()?.send(IPC.stateEvent, manager.snapshot()),
+    dialogs: {
+      save: async (defaultName) => {
+        const options = {
+          title: 'Экспорт конфигурации',
+          defaultPath: defaultName,
+          filters: [{ name: 'Конфигурация SenAWG', extensions: ['json'] }]
+        }
+        const picked = await (window ? dialog.showSaveDialog(window, options) : dialog.showSaveDialog(options))
+        return picked.canceled || !picked.filePath ? null : picked.filePath
+      },
+      open: async () => {
+        const options = {
+          title: 'Импорт конфигурации',
+          filters: [
+            { name: 'Конфигурация SenAWG', extensions: ['json'] },
+            { name: 'Все файлы', extensions: ['*'] }
+          ],
+          properties: ['openFile' as const]
+        }
+        const picked = await (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options))
+        return picked.canceled || picked.filePaths.length === 0 ? null : picked.filePaths[0]
+      },
+      load: async () => {
+        const options = {
+          title: 'Загрузить конфигурацию маршрутизации',
+          filters: [{ name: 'JSON', extensions: ['json'] }],
+          properties: ['openFile' as const]
+        }
+        const picked = await (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options))
+        return picked.canceled || picked.filePaths.length === 0 ? null : picked.filePaths[0]
+      }
+    }
+  })
+
   handle(IPC.importLink, async (_e, link: string, name?: string): Promise<ImportResult> => {
     try {
       if (isSenLink(link)) {
@@ -592,6 +646,16 @@ function registerIpc(): void {
   })
   ma7Notices.start()
   app.on('browser-window-focus', () => ma7Notices?.poke())
+  // A window coming forward is the moment the person looks at their keys: catch their settings up. One timer
+  // for all windows, and pollNow's own minute per key keeps a shuffle between windows from asking again.
+  app.on('browser-window-focus', () => {
+    if (focusPoll) clearTimeout(focusPoll)
+    focusPoll = setTimeout(() => {
+      focusPoll = null
+      void sen.pollNow('фокус окна')
+    }, FOCUS_POLL_MS)
+    focusPoll.unref()
+  })
   app.on('before-quit', () => ma7Notices?.stop())
   handle(IPC.logoutProfile, (_e, login: unknown) => sen.logout(account(login)))
   handle(IPC.applyPromo, (_e, login: unknown, code: unknown) => {
@@ -753,6 +817,26 @@ function registerIpc(): void {
     }
     return loadUiSettings()
   })
+
+  handle(IPC.configState, () => config.configState())
+  handle(IPC.configActive, () => config.configActive())
+  handle(IPC.applyConfigJson, (_e, json: unknown) => config.applyConfigJson(typeof json === 'string' ? json : ''))
+  handle(IPC.exportConfig, () => config.exportConfig())
+  handle(IPC.importConfig, () => config.importConfig())
+  handle(IPC.configLoadFile, () => config.configLoadFile())
+  handle(IPC.saveConfigProfile, (_e, name: unknown) => config.saveConfigProfile(typeof name === 'string' ? name : ''))
+  handle(IPC.applyConfigProfile, (_e, name: unknown) => config.applyConfigProfile(typeof name === 'string' ? name : ''))
+  handle(IPC.configProfileSet, (_e, from: unknown, to: unknown, json: unknown) =>
+    config.configProfileSet(
+      typeof from === 'string' ? from : '',
+      typeof to === 'string' ? to : '',
+      typeof json === 'string' ? json : ''
+    )
+  )
+  handle(IPC.renameConfigProfile, (_e, from: unknown, to: unknown) =>
+    config.renameConfigProfile(typeof from === 'string' ? from : '', typeof to === 'string' ? to : '')
+  )
+  handle(IPC.deleteConfigProfile, (_e, name: unknown) => config.deleteConfigProfile(typeof name === 'string' ? name : ''))
 
   // Electron 44's clipboard API is promise-based: await it so a failure reaches the renderer.
   handle(IPC.copyEndpoint, async (_e, id: string) => {
@@ -951,7 +1035,12 @@ function startApp(): void {
     () => resolveRouting(loadSettings().routing, { process: canRouteByApp(), ruleset: false }),
     () => net.isOnline()
   )
-  powerMonitor.on('resume', () => manager.woke())
+  powerMonitor.on('resume', () => {
+    manager.woke()
+    // The keys are as stale as the sleep was long, and a running tunnel is no reason to skip it: whether or not
+    // one comes back, its settings may have changed. A moment's grace lets the network return first.
+    setTimeout(() => void sen.pollNow('пробуждение'), RESUME_POLL_MS).unref?.()
+  })
   logger.subscribe((entries) => ui()?.send(IPC.logsEvent, entries))
   logger.info(`SenAWG ${app.getVersion()} запущен`)
   logger.info(describeSystem())
@@ -1059,6 +1148,15 @@ app.whenReady().then(async () => {
   const connects = updated && updated.version === app.getVersion() ? updated.reconnect : autoConnectId()
   await manager.init({ cleanup: !connects })
   sen.start()
+  // Electron's main process has no «network came back» event, and the page is not the place for this: a check
+  // every half minute is cheap, and one offline → online transition is one poll. pollNow's minute per key deals
+  // with a link that flaps. Timers are unref'd: they never keep the application alive.
+  let online = net.isOnline()
+  setInterval(() => {
+    const isOnline = net.isOnline()
+    if (isOnline && !online) void sen.pollNow('сеть вернулась')
+    online = isOnline
+  }, NET_WATCH_MS).unref?.()
   // The swap may have failed and put the old copy back: that one was not updated, and says nothing.
   if (updated && updated.version === app.getVersion()) {
     await loaded

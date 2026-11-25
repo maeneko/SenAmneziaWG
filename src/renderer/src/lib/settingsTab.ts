@@ -11,6 +11,8 @@ export function readSettingsTab(): SettingsTab {
     if (saved === 'logs') return 'diagnostics'
     // «Об SenAWG» was a tab of its own; it is the last block of «Приложение» now.
     if (saved === 'about') return 'app'
+    // «Конфигурация» lived here for a while: it is a page of «Маршрутизация» now, and the settings open plainly.
+    if (saved === 'config') return 'app'
     return TABS.find((t) => t === saved) ?? 'app'
   } catch {
     return 'app'

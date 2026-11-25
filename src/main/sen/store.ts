@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { SenAddr } from '../config/senLink'
-import type { SubscriptionStatus } from '../../shared/types'
+import type { SubscriptionBlock, SubscriptionStatus } from '../../shared/types'
 import { readData, writeData } from '../store'
 
 const FILE = 'subscriptions.json'
@@ -23,12 +23,27 @@ export interface SenServerConfig {
   awg: Record<string, string>
 }
 
+/**
+ * The plan's end and traffic, only for a key the server limits. `expiresAt` is unix **seconds**, exactly as the
+ * server sent `expires_at`: kept in the wire's unit rather than converted on the way in, so the record says what
+ * the server said and nothing has to decide about the local clock; `views()` is the one place that turns it into ms.
+ * `null` is «the server did not say», the same as an absent field on the wire.
+ */
+export interface SenLimits {
+  expiresAt: number | null
+  limitBytes: number | null
+  usedBytes: number | null
+  blocked: SubscriptionBlock | null
+}
+
 /** The answer of GET /sub/v1/config (and of register and rekey), after its signature has been checked. */
 export interface SenConfig {
   rev: string
   rekey: boolean
   endpoints: string[]
   servers: SenServerConfig[]
+  /** Absent while the server limits nothing — a plain key's config carries none of these fields at all. */
+  limits?: SenLimits
 }
 
 /**
@@ -63,6 +78,8 @@ export interface Subscription {
    * Linux service holds the keys and the app cannot read the old one back to see that it changed.
    */
   tunnels: Record<number, { tunnelId: string; pskHash: string }>
+  /** The plan's end and traffic from the last answer that carried them; absent while the server limits nothing. */
+  limits?: SenLimits
   /** The MA7 account from the link (`sen://…#ma7_…`), for «Профиль». */
   login?: string
 }

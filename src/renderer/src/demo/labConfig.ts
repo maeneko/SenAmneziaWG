@@ -30,6 +30,9 @@ export type LabUpdate =
 
 export type LabTraffic = 'zero' | 'some' | 'lots' | 'stale'
 
+/** The warning the lab's panel raises on «Главная» (`LabControl.plate`), one at a time. */
+export type LabPlate = 'none' | 'cleanup' | 'degraded' | 'revoked' | 'pendingRev' | 'splitStale'
+
 /** Notifications the panel can send to the main screen, as the app or MA7 would. */
 export type LabNotice = 'ending' | 'overdue' | 'paid' | 'rejected' | 'announce' | 'device' | 'unbound'
 
@@ -99,6 +102,17 @@ export interface LabConfig {
   buyKeys: 'ok' | 'changed' | 'node' | 'error'
   /** The top-up request when the balance lacks: the admin stays silent, confirms in 6 s, or the request fails. */
   topup: 'ok' | 'approve' | 'error'
+  /**
+   * «Настройки → Конфигурация»: what «Применить» answers (a refusal names line 4, column 3), how many sets
+   * the file has beside «Ответы на действия», and whether the file is long enough to scroll in the editor.
+   * The last two need the page opened again. Eight sets fill the list past its three rows, so it scrolls.
+   */
+  configApply: 'ok' | 'error'
+  configExport: 'ok' | 'cancel'
+  /** «Загрузить файл…»: the file comes back as a draft, the dialog is closed, or the file is refused. */
+  configLoadFile: 'ok' | 'cancel' | 'error'
+  configProfiles: number
+  configLong: boolean
   /** «Настройки → Приложение»: what the system allows. */
   optionsSupported: boolean
   canUninstall: boolean
@@ -141,6 +155,11 @@ export function labDefaults(platform: LabPlatform): LabConfig {
     keyQuote: 'ok',
     buyKeys: 'ok',
     topup: 'approve',
+    configApply: 'ok',
+    configExport: 'ok',
+    configLoadFile: 'ok',
+    configProfiles: 8,
+    configLong: false,
     optionsSupported: true,
     canUninstall: platform !== 'mac',
     canRunInBackground: platform === 'win',
@@ -159,6 +178,11 @@ export interface LabControl {
   setStatus(status: 'down' | 'connecting' | 'up' | 'error', error?: string): void
   patch(patch: Partial<Pick<AppState, 'busy' | 'switching' | 'needsCleanup' | 'degraded' | 'diagnostics'>>): void
   setTraffic(traffic: LabTraffic): void
+  /**
+   * Show one warning plate on «Главная» (`none` clears them): the dirty finish, the lost link, the revoked key, the
+   * settings waiting for a reconnect, or the routing rules changed while the editor was open.
+   */
+  plate(kind: LabPlate): void
   /** The master key of the shown server (or the first one). */
   setSub(patch: { status?: 'ok' | 'offline' | 'revoked'; pendingRev?: boolean; plain?: boolean; login?: string }): void
   /**
@@ -177,6 +201,8 @@ export interface LabControl {
   addLogs(count: number, level?: 'info' | 'warn' | 'error'): void
   /** A catalog error's journal line, «[КОД] текст», as the main process would write it. */
   logError(code: ErrorCode): void
+  /** «Маршрутизация → Конфигурация»: open the dialog's file page and pick a tab, as a person would. */
+  routeConfig(tab: 'simple' | 'advanced' | null): void
   streamLogs(on: boolean): void
   setTheme(theme: LabTheme): void
   onChange(cb: (state: AppState, update: UpdateState) => void): () => void

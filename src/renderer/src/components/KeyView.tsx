@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { accountName, hasAccessToken } from '@shared/account'
-import { type KeyDevices, type SubscriptionView, OFFLINE_GRACE_MS } from '@shared/types'
+import { type KeyDevice, type KeyDevices, type SubscriptionBlock, type SubscriptionLimits, type SubscriptionView, OFFLINE_GRACE_MS } from '@shared/types'
 import { errorText } from '../lib/errors'
-import { formatAgo, pluralDays } from '../lib/format'
+import { formatAgo, formatBytes, formatDate, pluralDays } from '../lib/format'
 import { cachedDevices, loadDevices } from '../lib/keyDevices'
 import { cachedProfile } from '../lib/profiles'
 import { BindingsBar } from './BindingsBar'
@@ -35,6 +35,131 @@ function GraceNote({ left }: { left: number }): React.JSX.Element {
           ? `Без связи серверы ключа работают ещё ${pluralDays(days)}`
           : `Без связи серверы ключа работают ещё ${Math.max(1, Math.floor(left / 3_600_000))} ч`}
     </p>
+  )
+}
+
+/**
+ * Why the key's server holds it, in full: the title of the state capsule, and the servers' groups (TunnelList). The
+ * capsule itself says only what fits beside the name, in short (BLOCKED_LABEL).
+ */
+export const BLOCKED: Record<SubscriptionBlock, string> = {
+  expired: 'срок истёк',
+  traffic: 'закончился трафик',
+  manual: 'заблокирован вручную',
+  api: 'заблокирован по API'
+}
+
+/** The same reasons short: the capsule's word for them, and a key's line in «Серверы». */
+export const BLOCKED_LABEL: Record<SubscriptionBlock, string> = {
+  expired: 'срок истёк',
+  traffic: 'закончился трафик',
+  manual: 'заблокирован',
+  api: 'заблокирован'
+}
+
+/** «Срок истёк»: a label that starts a line. */
+export function blockLabel(blocked: SubscriptionBlock): string {
+  const label = BLOCKED_LABEL[blocked]
+  return `${label.charAt(0).toUpperCase()}${label.slice(1)}`
+}
+
+const HOUR_MS = 3_600_000
+const DAY_MS = 86_400_000
+
+/** «осталось 32 дня», «осталось 5 ч», «осталось меньше часа», «срок истёк»: the paid period, counted from `now`. */
+export function periodLeft(expiresAt: number, now: number): string {
+  const left = expiresAt - now
+  if (left <= 0) return 'срок истёк'
+  if (left >= DAY_MS) return `осталось ${pluralDays(Math.ceil(left / DAY_MS))}`
+  if (left >= HOUR_MS) return `осталось ${Math.floor(left / HOUR_MS)} ч`
+  return 'осталось меньше часа'
+}
+
+/** «1,8 ГБ из 1 ТБ», «1,8 ГБ · без лимита», «— из 1 ТБ»: the traffic the key has used of its plan. */
+function trafficUsed({ limitBytes, usedBytes }: SubscriptionLimits): string {
+  if (limitBytes === null) return usedBytes === null ? 'без лимита' : `${formatBytes(usedBytes)} · без лимита`
+  if (usedBytes === null) return `— из ${formatBytes(limitBytes)}`
+  return `${formatBytes(usedBytes)} из ${formatBytes(limitBytes)}`
+}
+
+/** One bound device: its platform's mark, its name, and one quiet line of where it is and when it was last seen. */
+function DeviceRow({ device, now }: { device: KeyDevice; now: number }): React.JSX.Element {
+  const platform = [PLATFORMS[device.platform] ?? device.platform, device.version && `v${device.version}`].filter(Boolean).join(' ') || 'неизвестно'
+  const seen = device.lastSeen ? `активность ${formatAgo(device.lastSeen, now)}` : 'ещё не выходило на связь'
+  const sub = `${platform} · ${seen}`
+  return (
+    <li className={`key-device${device.current ? ' key-device-current' : ''}`}>
+      <span className="key-device-mark" aria-hidden="true">
+        {PLATFORM_MARK[device.platform] ?? '?'}
+      </span>
+      <span className="key-device-body">
+        <span className="key-device-name" title={device.name || undefined}>
+          {device.name || 'Без имени'}
+        </span>
+        <span className="key-device-sub" title={sub}>
+          {sub}
+        </span>
+      </span>
+      {device.current && <span className="key-device-you">это устройство</span>}
+    </li>
+  )
+}
+
+/**
+ * The plan of a master key, under the name at the card's left: the traffic used of the limit, with the bar of it. The
+ * capsules by the name carry the time; this line is only about the traffic.
+ */
+function KeyTraffic({ limits }: { limits: SubscriptionLimits }): React.JSX.Element {
+  const { limitBytes, usedBytes } = limits
+  const over = limitBytes !== null && usedBytes !== null && usedBytes >= limitBytes
+  const percent = limitBytes !== null && limitBytes > 0 && usedBytes !== null ? Math.min(100, Math.round((usedBytes / limitBytes) * 100)) : 0
+  return (
+    <div className="key-plan">
+      <p className="key-plan-traffic">
+        <span className="key-plan-value">{trafficUsed(limits)}</span>
+        {limitBytes !== null && usedBytes !== null && (
+          <span className="key-plan-meter" role="presentation">
+            <span className={over ? 'key-plan-meter-full' : undefined} style={{ width: `${percent}%` }} />
+          </span>
+        )}
+      </p>
+    </div>
+  )
+}
+
+/**
+ * The capsules by the key's name: what its server says of it, and how long the period has left. A key the server holds
+ * — or one whose period ran out while the server stays silent — says so in the state capsule, and the time has no
+ * capsule of its own then; a key whose server limits nothing has no period to count either. The countdown ticks by
+ * itself, without asking the server, and starts again from the new end when it moves.
+ */
+function KeyCapsules({ sub }: { sub: SubscriptionView }): React.JSX.Element {
+  const limits = sub.limits
+  const expiresAt = limits?.expiresAt ?? null
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (expiresAt === null) return
+    setNow(Date.now())
+    const t = setInterval(() => setNow(Date.now()), 60_000)
+    return () => clearInterval(t)
+  }, [expiresAt])
+
+  const blocked = limits?.blocked ?? null
+  const ended = expiresAt !== null && expiresAt <= now
+  // The server's word first: it outranks the arithmetic, and a period that ran out says so itself.
+  const label = blocked ? blockLabel(blocked) : ended ? 'Срок истёк' : STATUS[sub.status].label
+  const hint = blocked ? BLOCKED[blocked] : ended ? 'Оплаченный период истёк' : STATUS[sub.status].hint
+  return (
+    <>
+      <span className={`key-state key-state-${blocked || ended ? 'blocked' : sub.status}`} title={hint}>
+        {label}
+      </span>
+      {!blocked && !ended && limits && (
+        <span className="key-left" title={expiresAt === null ? undefined : `до ${formatDate(expiresAt)}`}>
+          {expiresAt === null ? 'без срока' : periodLeft(expiresAt, now)}
+        </span>
+      )}
+    </>
   )
 }
 
@@ -355,20 +480,7 @@ function KeySection({ sub, running, shown = true, slots }: { sub: SubscriptionVi
           </div>
           <ul className="key-devices" aria-label="Устройства мастер-ключа" aria-busy={loading || undefined}>
             {info.devices.map((d) => (
-              <li key={d.id} className={`key-device${d.current ? ' key-device-current' : ''}`}>
-                <span className="key-device-mark" aria-hidden="true">
-                  {PLATFORM_MARK[d.platform] ?? '?'}
-                </span>
-                <span className="key-device-body">
-                  <span className="key-device-name">{d.name || 'Без имени'}</span>
-                  <span className="key-device-sub">
-                    {[PLATFORMS[d.platform] ?? d.platform, d.version && `v${d.version}`].filter(Boolean).join(' ') || 'неизвестно'}
-                    {' · '}
-                    {d.lastSeen ? `активность ${formatAgo(d.lastSeen, now)}` : 'ещё не выходило на связь'}
-                  </span>
-                </span>
-                {d.current && <span className="key-device-you">это устройство</span>}
-              </li>
+              <DeviceRow key={d.id} device={d} now={now} />
             ))}
           </ul>
         </div>
@@ -400,10 +512,9 @@ function KeySection({ sub, running, shown = true, slots }: { sub: SubscriptionVi
             <h2 id={`key-${sub.id}`} className="key-name">
               {sub.name || 'Мастер-ключ'}
             </h2>
-            <span className={`key-state key-state-${sub.status}`} title={STATUS[sub.status].hint}>
-              {STATUS[sub.status].label}
-            </span>
+            <KeyCapsules sub={sub} />
           </div>
+          {sub.limits && <KeyTraffic limits={sub.limits} />}
           <p className="key-checked">{sub.checkedAt ? `Проверено ${formatAgo(sub.checkedAt / 1000, now)}` : 'Ещё не проверялся'}</p>
           {sub.status === 'offline' && sub.checkedAt > 0 && <GraceNote left={sub.checkedAt + OFFLINE_GRACE_MS - now} />}
         </header>
@@ -430,20 +541,7 @@ function KeySection({ sub, running, shown = true, slots }: { sub: SubscriptionVi
             )}
             <ul className="key-devices" aria-label="Устройства мастер-ключа" aria-busy={loading || undefined}>
               {info?.devices.map((d) => (
-                <li key={d.id} className={`key-device${d.current ? ' key-device-current' : ''}`}>
-                  <span className="key-device-mark" aria-hidden="true">
-                    {PLATFORM_MARK[d.platform] ?? '?'}
-                  </span>
-                  <span className="key-device-body">
-                    <span className="key-device-name">{d.name || 'Без имени'}</span>
-                    <span className="key-device-sub">
-                      {[PLATFORMS[d.platform] ?? d.platform, d.version && `v${d.version}`].filter(Boolean).join(' ') || 'неизвестно'}
-                      {' · '}
-                      {d.lastSeen ? `активность ${formatAgo(d.lastSeen, now)}` : 'ещё не выходило на связь'}
-                    </span>
-                  </span>
-                  {d.current && <span className="key-device-you">это устройство</span>}
-                </li>
+                <DeviceRow key={d.id} device={d} now={now} />
               ))}
             </ul>
             {!info && loading && <p className="hint">Загрузка…</p>}

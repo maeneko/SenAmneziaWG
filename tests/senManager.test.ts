@@ -660,6 +660,120 @@ describe('around a connection', () => {
   })
 })
 
+describe('the poll and a connect racing it', () => {
+  /** Holds the answer to /sub/v1/config until `open`, and counts the requests that reached it. */
+  function heldConfig(): { open: () => void; started: Promise<void>; asked: () => number } {
+    let release!: () => void
+    let began!: () => void
+    let count = 0
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const started = new Promise<void>((resolve) => (began = resolve))
+    host.request.mockImplementation(async (s, req) => {
+      if (req.method === 'GET' && req.path === '/sub/v1/config') {
+        count++
+        began()
+        await gate
+      }
+      return srv.handle(s, req)
+    })
+    return { open: release, started, asked: () => count }
+  }
+
+  it('asks a key at most once a minute, and writes the journal only when it does ask', async () => {
+    const { m } = await added()
+    srv.calls.length = 0
+
+    await m.pollNow('фокус окна')
+    expect(srv.count('/sub/v1/config')).toBe(1)
+    expect(host.log.info).toHaveBeenCalledWith(expect.stringContaining('фокус окна'))
+
+    // A second focus seconds later: the server is not asked again, and the journal stays quiet.
+    clock += 59_000
+    host.log.info.mockClear()
+    await m.pollNow('фокус окна')
+    expect(srv.count('/sub/v1/config')).toBe(1)
+    expect(host.log.info).not.toHaveBeenCalled()
+
+    clock += 1_000
+    await m.pollNow('плановая проверка')
+    expect(srv.count('/sub/v1/config')).toBe(2)
+  })
+
+  it('two triggers while the first request is on its way make one request', async () => {
+    const { m } = await added()
+    const held = heldConfig()
+
+    const first = m.pollNow('фокус окна')
+    await held.started
+    // A minute later the throttle alone would allow the ask: the request already on the wire is what stops
+    // a second one from being sent.
+    clock += 61_000
+    await m.pollNow('фокус окна')
+    expect(held.asked()).toBe(1)
+
+    held.open()
+    await first
+    expect(held.asked()).toBe(1)
+    expect(srv.count('/sub/v1/config')).toBe(1)
+  })
+
+  it('a connect waits for the refresh already on its way, so a rekey lands before the tunnel comes up', async () => {
+    const { m, tunnel } = await added()
+    const before = secretsOf(tunnel.id).privateKey
+    srv.rekey = true
+    srv.servers = [server({ psk: key(5) })]
+    const held = heldConfig()
+
+    const poll = m.pollNow('фокус окна')
+    await held.started
+
+    let connected = false
+    const connecting = m.beforeConnect(tunnel.id).then(() => (connected = true))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    // The connect is still waiting on the poll's answer, and did not add a request of its own behind it.
+    expect(connected).toBe(false)
+    expect(held.asked()).toBe(1)
+
+    held.open()
+    await connecting
+    await poll
+
+    // The connect goes on with the new pair, not the one the poll replaced while it waited.
+    expect(srv.count('/sub/v1/rekey')).toBe(1)
+    expect(secretsOf(tunnel.id).privateKey).not.toBe(before)
+    expect(secretsOf(tunnel.id).presharedKey).toBe(key(5))
+  })
+
+  it('lets the connect go ahead when the refresh it waited on failed', async () => {
+    const { m, tunnel } = await added()
+    host.request.mockRejectedValue(new SenError('network'))
+
+    const poll = m.pollNow('пробуждение')
+    await expect(m.beforeConnect(tunnel.id)).resolves.toBeUndefined()
+    await poll
+    // The register of the import, and one attempt: the connect made no second one of its own.
+    expect(host.request).toHaveBeenCalledTimes(2)
+    expect(m.views()[0].status).toBe('offline')
+  })
+
+  it('the reconnect a rekey causes is not made to wait on the refresh that caused it', async () => {
+    const { m, tunnel, subId } = await added()
+    active.add(tunnel.id)
+    // As the tunnel manager does it: the reconnect goes through the connect hook again.
+    host.tunnels.reconnect.mockImplementation(async () => {
+      await m.beforeConnect(tunnel.id)
+    })
+    srv.rekey = true
+
+    const started = Date.now()
+    expect(await m.refresh(subId)).toBe('rekeyed')
+    // Immediately, not after the connect budget: the hook saw the settings already applied and asked nothing more.
+    expect(Date.now() - started).toBeLessThan(1_000)
+    expect(srv.count('/sub/v1/config')).toBe(1)
+    expect(srv.count('/sub/v1/rekey')).toBe(1)
+  })
+})
+
 describe('a key server silent for three days', () => {
   const GRACE = 3 * 24 * 60 * 60_000
 

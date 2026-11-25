@@ -86,11 +86,31 @@ export function SettingsBar({ tab, experimental, onTab }: SettingsBarProps): Rea
     }
   }
 
-  useEffect(place, [active, experimental])
+  /* The capsule scrolls when the stops outgrow the tightest windows: the chosen one is brought into
+     view, so the slab is never on a stop the eye cannot reach. */
+  const reveal = (): void => {
+    const g = group.current
+    if (!g) return
+    const el = g.querySelector<HTMLElement>(`[data-fsn="${activeRef.current}"]`)
+    if (!el) return
+    const left = el.offsetLeft
+    const right = left + el.offsetWidth
+    if (left < g.scrollLeft) g.scrollLeft = left
+    else if (right > g.scrollLeft + g.clientWidth) g.scrollLeft = right - g.clientWidth
+  }
+
+  useEffect(() => {
+    place()
+    reveal()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, experimental])
   /* Both widths are measured the way they land: the first placements' frames (the group still
      assembling) re-run the same steady state — settle measured on the settled row. */
   useEffect(() => {
-    const ch = setTimeout(place, 420)
+    const ch = setTimeout(() => {
+      place()
+      reveal()
+    }, 420)
     return () => clearTimeout(ch)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, experimental])

@@ -4,6 +4,7 @@ import type { UiSettings } from '@shared/uiSettings'
 import { endpointHost, formatBytes, formatStopwatch, formatUptime } from '../lib/format'
 import { pingText, type PingModel } from '../lib/ping'
 import { ErrorText } from './ErrorText'
+import { BLOCKED, BLOCKED_LABEL, periodLeft } from './KeyView'
 import { Button, Icon, IconButton, MasterTag, UiModeContext, VersionTag } from './ui'
 
 export interface TunnelActions {
@@ -291,12 +292,36 @@ export function AddServerButton({ onClick }: { onClick: () => void }): React.JSX
   )
 }
 
-/** What one master key's group says under its name: the state the person can act on, if any. */
-function groupNote(sub: SubscriptionView | undefined): string | null {
+/** One line under the key's name: what it says, the fuller reason for its tooltip, and whether it is a refusal. */
+interface GroupNote {
+  text: string
+  title?: string
+  danger?: boolean
+}
+
+/** The period speaks up in a key's group when it is closer than this. */
+const NOTE_DAYS = 7
+/** Traffic at this share of the limit is worth a word. */
+const NOTE_TRAFFIC = 80
+
+/**
+ * What one master key's group says under its name: the one state the person can act on, the first of these that
+ * applies. The server's block comes first — it is why nothing passes — then the key itself, then the plan that is
+ * running out, then the traffic that is.
+ */
+function groupNote(sub: SubscriptionView | undefined): GroupNote | null {
   if (!sub) return null
-  if (sub.status === 'revoked') return 'отозван'
-  if (sub.pendingRev) return 'есть новые настройки'
-  if (sub.status === 'offline') return 'нет связи с сервером ключа'
+  const limits = sub.limits
+  if (limits?.blocked) return { text: BLOCKED_LABEL[limits.blocked], title: BLOCKED[limits.blocked], danger: true }
+  if (sub.status === 'revoked') return { text: 'отозван' }
+  if (sub.pendingRev) return { text: 'есть новые настройки' }
+  if (sub.status === 'offline') return { text: 'нет связи с сервером ключа' }
+  const now = Date.now()
+  if (limits?.expiresAt != null && limits.expiresAt - now < NOTE_DAYS * 86_400_000) return { text: periodLeft(limits.expiresAt, now) }
+  if (limits?.limitBytes != null && limits.usedBytes != null && limits.limitBytes > 0) {
+    const percent = Math.min(100, Math.round((limits.usedBytes / limits.limitBytes) * 100))
+    if (percent >= NOTE_TRAFFIC) return { text: `трафик ${percent} %` }
+  }
   return null
 }
 
@@ -425,7 +450,11 @@ export function TunnelList({ rows, subscriptions, selectable, onSelect, actions 
               <span className="tunnel-group-name" title={name}>
                 {name}
               </span>
-              {note && <span className="tunnel-group-note">{note}</span>}
+              {note && (
+                <span className={`tunnel-group-note${note.danger ? ' tunnel-group-note-danger' : ''}`} title={note.title ?? note.text}>
+                  {note.text}
+                </span>
+              )}
             </div>
             <ul className="tunnel-group-rows" aria-label={`Серверы мастер-ключа «${name}»`}>
               {item.rows.map((row) => (

@@ -8,7 +8,7 @@
  * Query: `preset` (LabPreset: the servers and keys to start with), `platform` (mac, win, linux — also read
  * by lib/platform.ts).
  */
-import type { AppNotice, AppState, AwgApi, KeyDevice, KeyDevices, KeyQuote, LogEntry, LogLevel, LogSource, RevealView, SetupFailure, SetupProgress, Tunnel, TunnelState, TunnelStats, UpdateState } from '@shared/types'
+import type { AppNotice, AppState, AwgApi, KeyDevice, KeyDevices, KeyQuote, LogEntry, LogLevel, LogSource, RevealView, SetupFailure, SetupProgress, SubscriptionLimits, Tunnel, TunnelState, TunnelStats, UpdateState } from '@shared/types'
 import { accountName, hasAccessToken } from '@shared/account'
 import { BETA_NOTICE } from '@shared/notices'
 import { UI_DEFAULTS, type UiSettings } from '@shared/uiSettings'
@@ -80,14 +80,41 @@ function server(name: string, endpoint: string, sub?: { subId: string; serverId:
 const LAB_LOGIN = 'ma7_3f9a1c.7K3MQX9P2HWDR4TN'
 // Another account's login, for the replacement demo: a pasted key with it takes the previous profile's place.
 const LAB_LOGIN_2 = 'ma7_5d8f2b.ecN41RVQ7LWPZST6'
-const masterKey = (id: string, name: string, status: 'ok' | 'offline' | 'revoked' = 'ok', login?: string) => ({
+const DAY = 86_400_000
+const GB = 1_000_000_000
+const TB = 1_000_000_000_000
+/**
+ * The plan a key's server sends (GET /sub/v1/config): the everyday one — 32 days left, 1.8 GB of 1 TB — one with a
+ * period that ended four days ago, one whose traffic has run out, one close to its end, one close to its limit, and
+ * one with no traffic limit at all.
+ */
+const plan = (kind: 'full' | 'ended' | 'out' | 'ending' | 'heavy' | 'unlimited' | 'manual'): SubscriptionLimits => {
+  switch (kind) {
+    case 'full':
+      return { expiresAt: Date.now() + 32 * DAY, limitBytes: TB, usedBytes: 1_800_000_000, blocked: null }
+    case 'ended':
+      return { expiresAt: Date.now() - 4 * DAY, limitBytes: TB, usedBytes: 312 * GB, blocked: 'expired' }
+    case 'out':
+      return { expiresAt: Date.now() + 11 * DAY, limitBytes: TB, usedBytes: 1_234 * GB, blocked: 'traffic' }
+    case 'ending':
+      return { expiresAt: Date.now() + 5 * DAY, limitBytes: TB, usedBytes: 210 * GB, blocked: null }
+    case 'heavy':
+      return { expiresAt: Date.now() + 40 * DAY, limitBytes: TB, usedBytes: 960 * GB, blocked: null }
+    case 'manual':
+      return { expiresAt: Date.now() + 20 * DAY, limitBytes: TB, usedBytes: 30 * GB, blocked: 'manual' }
+    case 'unlimited':
+      return { expiresAt: Date.now() + 26 * DAY, limitBytes: null, usedBytes: 42 * GB, blocked: null }
+  }
+}
+const masterKey = (id: string, name: string, status: 'ok' | 'offline' | 'revoked' = 'ok', login?: string, limits?: SubscriptionLimits) => ({
   id,
   name,
   status,
   pendingRev: false,
   plain: false,
   checkedAt: Date.now() - 5 * 60_000,
-  ...(login ? { login } : {})
+  ...(login ? { login } : {}),
+  ...(limits ? { limits } : {})
 })
 
 /** A key stops naming the account that left: the profile it showed goes with it (SenManager's «Выйти»). */
@@ -122,7 +149,7 @@ function initial(): AppState {
       break
     case 'sen':
       tunnels = [server('Семья', '203.0.113.7:47619', { subId: 'family', serverId: 0 }), server('Семья · Германия', '198.51.100.9:443', { subId: 'family', serverId: 1 }), nl()]
-      subscriptions = [masterKey('family', 'Семья', 'ok', LAB_LOGIN)]
+      subscriptions = [masterKey('family', 'Семья', 'ok', LAB_LOGIN, plan('full'))]
       break
     case 'sen-two':
       tunnels = [
@@ -131,25 +158,37 @@ function initial(): AppState {
         server('Работа', '192.0.2.10:51820', { subId: 'work', serverId: 0 }),
         nl()
       ]
-      subscriptions = [masterKey('family', 'Семья', 'ok', LAB_LOGIN), masterKey('work', 'Работа', 'offline')]
+      // The traffic is unlimited; «Работа» is an older server that says nothing of a plan at all.
+      subscriptions = [masterKey('family', 'Семья', 'ok', LAB_LOGIN, plan('unlimited')), masterKey('work', 'Работа', 'offline')]
       break
-    /* Two master keys with three servers each, and five servers of no key: the full house for
-       the grouped server list. */
+    /* Six master keys with servers of their own, and five servers of no key: the full house for the
+       grouped server list. Their plans are the ones a group's one line has to tell apart — a period
+       that has ended, traffic that has run out, a key held by hand, a period close to its end, traffic
+       near its limit — and a key whose server limits nothing, which says nothing. */
     case 'sen-lot':
       tunnels = [
         server('Семья', '203.0.113.7:47619', { subId: 'family', serverId: 0 }),
         server('Семья · Германия', '198.51.100.9:443', { subId: 'family', serverId: 1 }),
-        server('Семья · США', '198.51.100.12:443', { subId: 'family', serverId: 2 }),
+        server('Гость', '192.0.2.70:51820', { subId: 'guest', serverId: 0 }),
         server('Работа', '192.0.2.10:51820', { subId: 'work', serverId: 0 }),
         server('Работа · Франкфурт', '192.0.2.11:443', { subId: 'work', serverId: 1 }),
-        server('Работа · Токио', '192.0.2.12:51820', { subId: 'work', serverId: 2 }),
+        server('Офис', '192.0.2.60:51820', { subId: 'office', serverId: 0 }),
+        server('Личное', '192.0.2.61:443', { subId: 'personal', serverId: 0 }),
+        server('Дача', '192.0.2.62:8443', { subId: 'dacha', serverId: 0 }),
         server('Германия · Франкфурт', '203.0.113.20:443'),
         server('Финляндия', '198.51.100.3:51820'),
         server('Очень длинное название сервера, которое не помещается ни в одну строку', '192.0.2.44:8443'),
         server('США · Нью-Йорк', '[2001:db8::1]:51820'),
         server('Япония', '203.0.113.99:51820')
       ]
-      subscriptions = [masterKey('family', 'Семья', 'ok', LAB_LOGIN), masterKey('work', 'Работа', 'ok', LAB_LOGIN)]
+      subscriptions = [
+        masterKey('family', 'Семья', 'ok', LAB_LOGIN, plan('ended')),
+        masterKey('work', 'Работа', 'ok', LAB_LOGIN, plan('out')),
+        masterKey('office', 'Офис', 'ok', undefined, plan('ending')),
+        masterKey('personal', 'Личное', 'ok', undefined, plan('heavy')),
+        masterKey('dacha', 'Дача', 'ok'),
+        masterKey('guest', 'Гость', 'ok', undefined, plan('manual'))
+      ]
       break
   }
   return {
@@ -588,6 +627,114 @@ function awaitAdmin(): void {
   for (const due of [c.paidAnswer, c.topupAnswer]) if (due) window.setTimeout(answerAdmin, Math.max(0, due.at - Date.now()))
 }
 
+// ——— «Настройки → Конфигурация» ———
+
+/**
+ * The settings file the lab plays: the application's own keys, so the editor reads like the real one. A set
+ * saved beside it is a copy of the file at that moment; «Экспорт» writes the whole thing, as main does.
+ */
+const configBasics = (): Record<string, unknown> => ({
+  ...UI_DEFAULTS,
+  notificationsAsked: true,
+  diagnostics: false,
+  interfaceModeChosen: false,
+  lastTunnelId: null,
+  dismissedNotices: [],
+  notifiedNotices: [],
+  notifiedUpdate: null
+})
+/** «Длинный файл» in the panel: forty rules, so the editor's own scroll has where to go. */
+const configLong = (): Record<string, unknown> => ({
+  ...configBasics(),
+  routing: {
+    ...UI_DEFAULTS.routing,
+    mode: 'rules',
+    rules: Array.from({ length: 40 }, (_, i) => ({
+      name: `Правило ${i + 1}`,
+      action: i % 3 === 0 ? 'block' : i % 3 === 1 ? 'proxy' : 'direct',
+      lines: [`example${i + 1}.com`],
+      enabled: i % 4 !== 0
+    }))
+  }
+})
+const CONFIG_DAY = 86_400_000
+/** Eight sets, as a person keeps them: a long name to cut, empty lists, and rules of every kind. */
+const CONFIG_NAMES = [
+  'Домашний',
+  'Работа',
+  'Поездки',
+  'Домашний — ноутбук, роутер и телевизор на даче',
+  'Гостевая сеть',
+  'Учёба',
+  'Без блокировок',
+  'Старый телефон'
+]
+/** Days ago each was saved, in the order above. */
+const CONFIG_SAVED_DAYS = [2, 9, 41, 6, 120, 15, 300, 33]
+let configSettings: Record<string, unknown> = cfg().configLong ? configLong() : configBasics()
+/** The sets differ in their rules — the page's editor shows exactly that part of the file. */
+const configSetRouting = [
+  { ...UI_DEFAULTS.routing, mode: 'simple' as const, simple: { kind: 'except' as const, sites: ['ozon.ru', 'wildberries.ru'] } },
+  {
+    ...UI_DEFAULTS.routing,
+    mode: 'rules' as const,
+    rules: [{ name: 'Работа', action: 'proxy' as const, lines: ['example.com', 'intranet.example.com'], enabled: true }]
+  },
+  { ...UI_DEFAULTS.routing, mode: 'simple' as const, simple: { kind: 'only' as const, sites: ['gosuslugi.ru', 'mos.ru'] } },
+  {
+    ...UI_DEFAULTS.routing,
+    mode: 'lists' as const,
+    through: { sites: ['youtube.com', 'discord.com'], apps: [] },
+    bypass: { sites: ['ozon.ru', 'wildberries.ru'], apps: [] },
+    block: { sites: ['ads.example.net', 'tracker.example.org'] }
+  },
+  {
+    ...UI_DEFAULTS.routing,
+    mode: 'lists' as const,
+    through: { sites: [], apps: [] },
+    bypass: { sites: [], apps: [] },
+    block: { sites: [] }
+  },
+  {
+    ...UI_DEFAULTS.routing,
+    mode: 'rules' as const,
+    rules: [
+      { name: 'Учёба', action: 'proxy' as const, lines: ['coursera.org', 'stepik.org'], enabled: true },
+      { name: 'Почта', action: 'direct' as const, lines: ['mail.example.com'], enabled: true }
+    ]
+  },
+  { ...UI_DEFAULTS.routing, mode: 'simple' as const, simple: { kind: 'except' as const, sites: ['speedtest.net'] } },
+  { ...UI_DEFAULTS.routing, mode: 'simple' as const, simple: { kind: 'only' as const, sites: ['telegram.org'] } }
+]
+let configSets: { name: string; savedAt: number; settings: Record<string, unknown> }[] = Array.from(
+  { length: Math.max(0, Math.min(CONFIG_NAMES.length, cfg().configProfiles)) },
+  (_, i) => ({
+    name: CONFIG_NAMES[i],
+    savedAt: Date.now() - CONFIG_SAVED_DAYS[i] * CONFIG_DAY,
+    settings: { ...configBasics(), routing: configSetRouting[i] }
+  })
+)
+/** As profiles.json keeps it: the set the settings were last taken from, null after a hand edit. */
+let configActive: string | null = configSets.length > 1 ? configSets[1].name : (configSets[0]?.name ?? null)
+
+/** Where a broken text stopped, as a person counts — the same reading the main process gives it. */
+function jsonPosition(text: string, message: string): { line: number; column: number } {
+  const explicit = /line (\d+) column (\d+)/i.exec(message)
+  if (explicit) return { line: Number(explicit[1]), column: Number(explicit[2]) }
+  const offset = /position (\d+)/i.exec(message)
+  if (!offset) return { line: 1, column: 1 }
+  const stop = Math.max(0, Math.min(text.length, Number(offset[1])))
+  let line = 1
+  let column = 1
+  for (let i = 0; i < stop; i++) {
+    if (text[i] === '\n') {
+      line += 1
+      column = 1
+    } else column += 1
+  }
+  return { line, column }
+}
+
 // ——— The bridge ———
 
 // Asked already: the first-entry question is a one-off, and it must not cover the lab on every load.
@@ -1001,6 +1148,131 @@ const api: AwgApi = {
     colors: ['#0f1a24', '#c4586b', '#5fae8a', '#d9b45f', '#5a8fd6', '#a371d1', '#4fb3c4', '#d6e2ee', '#506070', '#e07a8c', '#7fcfa8', '#f0cc7a', '#7aaaf0', '#bf92ee', '#74cddb', '#ffffff']
   }),
   getUiSettings: async () => ui,
+  // «Настройки → Конфигурация»: the settings file in memory, the sets beside it, and a refusal the panel can ask for.
+  // The set the rules in force came from, as the real main process keeps it: none while the sets are empty.
+  configActive: async () => (configSets.length ? configActive : null),
+  configState: async () => ({
+    json: JSON.stringify(configSettings, null, 2),
+    profiles: configSets.map(({ name, savedAt, settings }) => ({ name, savedAt, json: JSON.stringify(settings.routing ?? {}, null, 2) })),
+    active: configActive
+  }),
+  applyConfigJson: async (json) => {
+    await wait(500)
+    if (cfg().configApply === 'error') return { ok: false, error: 'Не удалось разобрать JSON — проверьте запятые и кавычки', line: 4, column: 3 }
+    try {
+      const parsed: unknown = JSON.parse(json)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { ok: false, error: 'Настройки должны быть объектом JSON' }
+      configSettings = parsed as Record<string, unknown>
+      configActive = null
+      tellLab()
+      return { ok: true }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      return { ok: false, error: 'Не удалось разобрать JSON — проверьте запятые и кавычки', ...jsonPosition(json, message) }
+    }
+  },
+  exportConfig: async () => {
+    await wait(600)
+    if (cfg().configExport === 'cancel') return { ok: false, canceled: true }
+    // Long on purpose: the status line cuts it, the title keeps it whole.
+    return { ok: true, path: '/Users/ivan/Documents/Резервные копии SenAWG/senawg-config-2026-11-22.json' }
+  },
+  importConfig: async () => {
+    await wait(700)
+    // A file from another computer: its settings come in and no set is behind them any more.
+    configSettings = { ...configSettings, recheckSec: 300, dnsCustom: ['9.9.9.9'] }
+    configActive = null
+    tellLab()
+    return { ok: true }
+  },
+  configLoadFile: async () => {
+    await wait(500)
+    const how = cfg().configLoadFile
+    if (how === 'cancel') return { ok: false, canceled: true }
+    if (how === 'error') return { ok: false, error: 'Не удалось разобрать JSON — проверьте запятые и кавычки', line: 4, column: 3 }
+    // A file from another computer: its rules alone, as «Продвинутый» shows them — nothing is applied.
+    return {
+      ok: true,
+      text: JSON.stringify(
+        {
+          ...(configSettings.routing as Record<string, unknown>),
+          mode: 'lists',
+          through: { sites: ['youtube.com', 'discord.com'], apps: [] },
+          bypass: { sites: ['ozon.ru'], apps: [] },
+          block: { sites: [] }
+        },
+        null,
+        2
+      )
+    }
+  },
+  saveConfigProfile: async (name) => {
+    await wait(400)
+    const clean = name.trim()
+    if (!clean) return { ok: false, error: 'Введите имя набора' }
+    if (clean.length > 40) return { ok: false, error: 'Имя набора длиннее 40 символов' }
+    if (configSets.some((set) => set.name === clean)) return { ok: false, error: 'Набор с таким именем уже есть' }
+    configSets = [...configSets, { name: clean, savedAt: Date.now(), settings: { ...configSettings } }]
+    configActive = clean
+    tellLab()
+    return { ok: true }
+  },
+  applyConfigProfile: async (name) => {
+    await wait(500)
+    const set = configSets.find((item) => item.name === name.trim())
+    if (!set) return { ok: false, error: 'Набора с таким именем нет' }
+    configSettings = { ...set.settings }
+    configActive = set.name
+    tellLab()
+    return { ok: true }
+  },
+  // «Сохранить» in a set's editor: the set's rules are replaced, the name may change with them, and the set becomes
+  // the one in force. A broken text is named by line and column, as the main process names it.
+  configProfileSet: async (from, to, json) => {
+    await wait(450)
+    const clean = to.trim()
+    if (!clean) return { ok: false, error: 'Введите имя набора' }
+    if (clean.length > 40) return { ok: false, error: 'Имя набора длиннее 40 символов' }
+    const at = configSets.findIndex((item) => item.name === from.trim())
+    if (at < 0) return { ok: false, error: 'Набора с таким именем нет' }
+    if (clean !== configSets[at].name && configSets.some((item) => item.name === clean)) {
+      return { ok: false, error: 'Набор с таким именем уже есть' }
+    }
+    let routing: unknown
+    try {
+      routing = JSON.parse(json)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      return { ok: false, error: 'Не удалось разобрать JSON — проверьте запятые и кавычки', ...jsonPosition(json, message) }
+    }
+    if (!routing || typeof routing !== 'object' || Array.isArray(routing)) {
+      return { ok: false, error: 'Правила маршрутизации должны быть объектом JSON' }
+    }
+    configSettings = { ...configSettings, routing }
+    configSets = configSets.map((item, i) => (i === at ? { name: clean, savedAt: Date.now(), settings: { ...item.settings, routing } } : item))
+    configActive = clean
+    tellLab()
+    return { ok: true }
+  },
+  renameConfigProfile: async (from, to) => {
+    await wait(300)
+    const clean = to.trim()
+    if (!clean) return { ok: false, error: 'Введите имя набора' }
+    if (!configSets.some((item) => item.name === from)) return { ok: false, error: 'Набора с таким именем нет' }
+    if (clean !== from && configSets.some((item) => item.name === clean)) return { ok: false, error: 'Набор с таким именем уже есть' }
+    configSets = configSets.map((item) => (item.name === from ? { ...item, name: clean } : item))
+    if (configActive === from) configActive = clean
+    tellLab()
+    return { ok: true }
+  },
+  deleteConfigProfile: async (name) => {
+    await wait(300)
+    if (!configSets.some((item) => item.name === name)) return { ok: false, error: 'Набора с таким именем нет' }
+    configSets = configSets.filter((item) => item.name !== name)
+    if (configActive === name) configActive = null
+    tellLab()
+    return { ok: true }
+  },
   setUiSettings: async (patch) => {
     ui = { ...ui, ...patch }
     if (patch.theme && patch.theme !== appTheme) {
@@ -1102,6 +1374,32 @@ const control: LabControl = {
     }
   },
   patch: (patch) => setState(patch),
+  plate(kind) {
+    const id = currentId()
+    const subId = subOf(id) ?? state.subscriptions[0]?.id
+    const key = (status: 'ok' | 'revoked', pendingRev: boolean): Partial<AppState> => ({
+      subscriptions: state.subscriptions.map((s) => (s.id === subId ? { ...s, status, pendingRev } : s))
+    })
+    // One plate at a time: whatever the last one left — the link, the flags, the key's state — goes first.
+    setState({
+      activeId: null,
+      busy: false,
+      switching: false,
+      needsCleanup: false,
+      degraded: null,
+      states: Object.fromEntries(state.tunnels.map((t) => [t.id, { id: t.id, status: 'down' as const }])),
+      ...key('ok', false)
+    })
+    if (kind === 'cleanup') setState({ needsCleanup: true })
+    if (kind === 'revoked') setState(key('revoked', false))
+    if (kind === 'degraded' || kind === 'pendingRev' || kind === 'splitStale') {
+      control.setStatus('up')
+      if (kind === 'degraded') setState({ degraded: 'Связь с сервером потеряна' })
+      if (kind === 'pendingRev') setState(key('ok', true))
+    }
+    // «Правила маршрутизации изменены» lives in the page's own state: App.tsx hears this event.
+    window.dispatchEvent(new CustomEvent('awg-lab-plate', { detail: kind === 'splitStale' }))
+  },
   setTraffic(next) {
     traffic = next
     const id = state.activeId
@@ -1143,6 +1441,30 @@ const control: LabControl = {
   serverNotice: (kind) => void onServer.push(kind),
   addLogs: pushLogs,
   logError,
+  routeConfig(tab) {
+    // The chip, then the dialog's «Конфигурация», then the tab — all as a person does it, and only when
+    // the page has painted that far; the page may still be on its first frame.
+    const at = Date.now()
+    const step = (): void => {
+      const dialog = document.querySelector('.scrim-dialog')
+      const tabButton = tab === null ? null : document.querySelector<HTMLElement>(`#config-tab-${tab}`)
+      // The config page is on screen: the tab named is picked, if one was; with none, the app's own stays.
+      if (dialog && document.querySelector('#config-tab-simple')) {
+        if (tabButton && tabButton.getAttribute('aria-selected') !== 'true') tabButton.click()
+        return
+      }
+      if (dialog) {
+        const open = [...dialog.querySelectorAll<HTMLElement>('.dialog-actions .btn')].find(
+          (b) => b.textContent?.trim() === 'Конфигурация'
+        )
+        open?.click()
+      } else {
+        document.querySelector<HTMLElement>('.split-chip')?.click()
+      }
+      if (Date.now() - at < 5000) window.setTimeout(step, 120)
+    }
+    step()
+  },
   streamLogs(on) {
     if (stream) clearInterval(stream)
     stream = on ? setInterval(() => pushLogs(1, Math.random() < 0.1 ? 'warn' : undefined), 700) : null

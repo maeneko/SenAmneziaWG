@@ -10,7 +10,7 @@ import type { AppState, UpdateState } from '@shared/types'
 declare const __BUILD_VERSION__: string
 import { ERROR_AREAS, ERRORS, errorArea, type ErrorCode } from '@shared/errorCatalog'
 import { ALL_CODES, SHOWN_CODES, labText } from '../src/demo/labErrors'
-import { labDefaults, type LabConfig, type LabControl, type LabMessage, type LabPlatform, type LabPreset, type LabTheme, type LabTraffic, type LabUpdate } from '../src/demo/labConfig'
+import { labDefaults, type LabConfig, type LabControl, type LabMessage, type LabPlate, type LabPlatform, type LabPreset, type LabTheme, type LabTraffic, type LabUpdate } from '../src/demo/labConfig'
 
 type LabPage = 'app' | 'installer'
 
@@ -41,6 +41,8 @@ interface Saved {
   width: number
   height: number
   theme: LabTheme
+  /** The warning on «Главная» the panel asked for; reset to `none` when the preset changes. */
+  plate: LabPlate
   cfg: LabConfig
 }
 
@@ -49,7 +51,7 @@ function load(): Saved {
   const base: Saved = {
     page: 'app',
     setup: { platform: 'win', scenario: 'install', back: false, motion: 'system', update: 'newer', remove: 'done' },
-    platform: 'mac', preset: 'one', width: 420, height: 780, theme: 'system', cfg: labDefaults('mac') }
+    platform: 'mac', preset: 'one', width: 420, height: 780, theme: 'system', plate: 'splitStale', cfg: labDefaults('mac') }
   try {
     const saved = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null') as Partial<Saved> | null
     if (!saved) return base
@@ -101,6 +103,10 @@ const setupPreview = (): SetupPreview | null => {
   }
 }
 let setupLoaded = false
+/** The configuration tab the next page should open on, once it has loaded. */
+let pendingConfigTab: 'simple' | 'advanced' | null = null
+/** The next page should open «Маршрутизация → Конфигурация»; the tab may be left to the app. */
+let pendingConfigSection = false
 let live: { state: AppState | null; update: UpdateState | null } = { state: null, update: null }
 let traffic: LabTraffic = 'some'
 let streaming = false
@@ -187,6 +193,15 @@ window.addEventListener('message', (e: MessageEvent) => {
     syncAll()
   })
   syncAll()
+  if (pendingConfigSection) {
+    const tab = pendingConfigTab
+    pendingConfigSection = false
+    pendingConfigTab = null
+    control.routeConfig(tab)
+  }
+  // The plate waits a beat: the page registers its own listeners after its first paint, and the warning it keeps in
+  // its state (the routing rules) would be lost if raised before them.
+  window.setTimeout(() => lab()?.plate(saved.plate), 350)
 })
 
 // ——— The window ———
@@ -597,12 +612,14 @@ const current = (): { id: string; name: string; status: string; sub?: AppState['
         ['many', 'Много серверов'],
         ['sen', 'Мастер-ключ'],
         ['sen-two', 'Два мастер-ключа'],
-        ['sen-lot', 'Два ключа и пять'],
+        ['sen-lot', 'Шесть ключей и серверы'],
         ['account', 'Аккаунт без ключа']
       ],
       (v) => saved.preset === v,
       (v) => {
         saved.preset = v
+        // A plate raised for the old set must not hang over the new one: the panel starts from «нет».
+        saved.plate = 'none'
         save()
         open()
       }
@@ -626,6 +643,7 @@ const current = (): { id: string; name: string; status: string; sub?: AppState['
     button('Приложение', () => go('settings', 'app')),
     button('Интерфейс', () => go('settings', 'interface')),
     button('Сеть', () => go('settings', 'network')),
+    button('Конфигурация', () => go('settings', 'config')),
     button('Диагностика', () => go('settings', 'diagnostics'))
   )
   row(
@@ -636,6 +654,70 @@ const current = (): { id: string; name: string; status: string; sub?: AppState['
       save()
       open({ from: 'setup', back: '1' })
     })
+  )
+}
+
+// ——— Конфигурация ———
+
+{
+  const s = section(
+    'Конфигурация',
+    '«Маршрутизация → Конфигурация»: диалог открывается на главной, его кнопка «Конфигурация» ведёт на страницу правил — «Простой» с наборами, «Продвинутый» с JSON. Восемь наборов — это прокрутка внутри списка: три строки в окне, остальные ниже. Наборы и длину правил видно после перезапуска страницы — они меняются здесь же.',
+    'app'
+  )
+  /* No tab: the section opens on the tab the app itself keeps for the session («Простой» until the person
+     moves to the text). A tab named here is clicked after the page has painted, as a person would. */
+  const openConfig = (tab: 'simple' | 'advanced' | null = null): void => {
+    pendingConfigTab = tab
+    pendingConfigSection = true
+    try {
+      localStorage.setItem('awg:view', 'tunnels')
+    } catch {
+      /* the page opens where it was */
+    }
+    open()
+  }
+  row(s, 'Вкладка', button('Простой', () => openConfig('simple')), button('Продвинутый', () => openConfig('advanced')))
+  row(s, 'Применить', ...cfgSeg('configApply', [['ok', 'Примет'], ['error', 'Ошибка разбора']]))
+  row(s, 'Экспорт', ...cfgSeg('configExport', [['ok', 'Сохранит'], ['cancel', 'Отмена в диалоге']]))
+  row(s, 'Загрузить файл', ...cfgSeg('configLoadFile', [['ok', 'Отдаст текст'], ['cancel', 'Отмена в диалоге'], ['error', 'Ошибка разбора']]))
+  row(
+    s,
+    'Наборы',
+    ...seg<number>(
+      [[0, 'Нет'], [1, 'Один'], [3, 'Три'], [8, 'Восемь']],
+      (v) => saved.cfg.configProfiles === v,
+      (v) => {
+        saved.cfg.configProfiles = v
+        save()
+        openConfig('simple')
+      }
+    )
+  )
+  row(
+    s,
+    '',
+    check(
+      'Длинный файл — редактор прокручивается',
+      () => saved.cfg.configLong,
+      (on) => {
+        saved.cfg.configLong = on
+        save()
+        openConfig('advanced')
+      }
+    )
+  )
+  row(s, '', button('Открыть раздел', () => openConfig()))
+  s.append(
+    el(
+      'p',
+      { className: 'hint' },
+      '«Ошибка разбора» — ответ на «Применить» во вкладке «Продвинутый»: строка 4, символ 3, и эта строка подсвечена в редакторе. ' +
+        'Сломанный текст, введённый руками, даёт ту же ошибку с настоящим местом. «Отмена в диалоге» — тишина: ' +
+        'ни строки, ни ошибки. «Загрузить файл» — что ответит диалог выбора файла: в «Продвинутом» текст в редакторе ' +
+        'как черновик, в «Простом» — списки в полях; отмена или та же ошибка разбора; дроп файла на страницу ' +
+        'проверяется руками.'
+    )
   )
 }
 
@@ -706,6 +788,35 @@ const current = (): { id: string; name: string; status: string; sub?: AppState['
     hint.hidden = notes.length === 0
   })
   s.append(hint)
+}
+
+// ——— Плашки ———
+
+{
+  const s = section('Плашки', 'Предупреждение на «Главной»: одно за раз, включается сразу, без перезапуска приложения.', 'app')
+  row(
+    s,
+    'Показать',
+    ...seg<LabPlate>(
+      [
+        ['none', 'Нет'],
+        ['cleanup', 'Прошлое без отключения'],
+        ['degraded', 'Связь потеряна'],
+        ['revoked', 'Ключ отозван'],
+        ['pendingRev', 'Новые настройки'],
+        ['splitStale', 'Правила маршрутизации']
+      ],
+      (v) => saved.plate === v,
+      (v) => {
+        saved.plate = v
+        save()
+        lab()?.plate(v)
+      }
+    )
+  )
+  s.append(
+    el('p', { className: 'hint' }, '«Ключ отозван» и «Новые настройки» ждут мастер-ключ в наборе; «Связь потеряна» и «Правила маршрутизации» сами включают VPN.')
+  )
 }
 
 // ——— Как заканчиваются действия ———
