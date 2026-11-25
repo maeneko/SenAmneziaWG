@@ -395,6 +395,10 @@ export function ConfigView({ initialMode = 'simple', onRouting, onModeChange }: 
   /** A file's rules laid over the form: they keep their order and programs when the set is written. */
   const [newRulesFile, setNewRulesFile] = useState<Record<string, unknown> | null>(null)
   const [newRulesProblem, setNewRulesProblem] = useState<string | null>(null)
+  /** The lists as the form opened on them: what «отбросить» would go back to, and what makes it ask. */
+  const [newBase, setNewBase] = useState<RuleDraft>(EMPTY_RULES)
+  /** The new set's dialog was asked to close while it held changes: the question stands over it. */
+  const [saveAsk, setSaveAsk] = useState(false)
   const [deleting, setDeleting] = useState<{ name: string; error: string | null } | null>(null)
   const [pending, setPending] = useState<Pending | null>(null)
   // «Простой»: the sites in their own dialog over this one, the values it was opened with, and what it said.
@@ -432,6 +436,9 @@ export function ConfigView({ initialMode = 'simple', onRouting, onModeChange }: 
   const ruleForm = useRef<HTMLDivElement>(null)
   /** The name's refusal under its field: the page brings it into view when the list has pushed it out. */
   const saveError = useRef<HTMLParagraphElement>(null)
+  /** The button that opens «Новый набор»: the focus comes back to it however the dialog goes. */
+  const createButton = useRef<HTMLButtonElement>(null)
+  const wasSaveOpen = useRef(false)
   /** The sets' own scroller: three rows stand in it, the rest wait under the fade. */
   const setList = useRef<HTMLUListElement>(null)
   /** How deep inside the pane the file is: the frame stays while it moves between the pane's parts. */
@@ -994,18 +1001,39 @@ export function ConfigView({ initialMode = 'simple', onRouting, onModeChange }: 
     setNewError(null)
     setNewName('')
     setNewRules(loadedRules)
+    setNewBase(loadedRules)
     setNewRulesFile(null)
     setNewRulesProblem(null)
+    setSaveAsk(false)
     setSaveOpen(true)
   }
 
-  const cancelSave = (): void => {
+  /** The dialog goes, and its draft with it — «Сохранить» reads the state itself before this. */
+  const closeSave = (): void => {
     setSaveOpen(false)
+    setSaveAsk(false)
     setNewName('')
     setNewError(null)
     setNewRules(EMPTY_RULES)
+    setNewBase(EMPTY_RULES)
     setNewRulesFile(null)
     setNewRulesProblem(null)
+  }
+
+  // The focus comes back to the opener once the dialog is gone — after the dialogs' own cleanups, which would
+  // otherwise hand it to the question's field, already unmounted.
+  useLayoutEffect(() => {
+    if (wasSaveOpen.current && !saveOpen) createButton.current?.focus()
+    wasSaveOpen.current = saveOpen
+  }, [saveOpen])
+
+  /** Escape and the scrim: a name typed or lists changed ask before they go. */
+  const requestCloseSave = (): void => {
+    if (newName.trim() !== '' || !sameRules(newRules, newBase)) {
+      setSaveAsk(true)
+      return
+    }
+    closeSave()
   }
 
   /** The form's own field: a refusal of the last attempt goes as soon as the text changes. */
@@ -1057,11 +1085,7 @@ export function ConfigView({ initialMode = 'simple', onRouting, onModeChange }: 
       const made = await window.awg.saveConfigProfile(name)
       return made.ok ? window.awg.configProfileSet(name, name, stored) : made
     }, async () => {
-      setSaveOpen(false)
-      setNewName('')
-      setNewRules(EMPTY_RULES)
-      setNewRulesFile(null)
-      setNewRulesProblem(null)
+      closeSave()
       await readState(false)
       // The page says so where the sets are — the advanced tab's own line is not on screen here.
       setRulesNote(`Набор «${name}» сохранён`)
@@ -1245,80 +1269,19 @@ export function ConfigView({ initialMode = 'simple', onRouting, onModeChange }: 
           </div>
         )}
 
-        {saveOpen ? (
-          <form
-            className="config-save"
-            onSubmit={(e) => {
-              e.preventDefault()
-              saveSet()
-            }}
-            onKeyDown={(e) => {
-              // Escape closes the field, not the dialog around it.
-              if (e.key !== 'Escape') return
-              e.preventDefault()
-              e.stopPropagation()
-              cancelSave()
-            }}
-          >
-            <input
-              id="config-set-name"
-              className="input"
-              autoFocus
-              maxLength={CONFIG_PROFILE_NAME_MAX}
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="Название набора"
-              aria-label="Название набора"
-              value={newName}
-              aria-invalid={newError !== null || undefined}
-              aria-describedby={newError ? 'config-save-error' : undefined}
-              onChange={(e) => {
-                setNewError(null)
-                setNewName(e.target.value)
-              }}
-            />
-            {newError && (
-              <p className="form-error" id="config-save-error" role="alert" ref={saveError}>
-                <ErrorText text={newError} />
-              </p>
-            )}
-
-            {/* The set is not only a name: the lists are the rules it will hold, laid over the ones in force. */}
-            <RuleFields
-              idPrefix="config-create"
-              rules={newRules}
-              showBlock={newBlockShown}
-              disabled={busyAny}
-              onChange={setNewRule}
-            />
-
-            {newRulesProblem && (
-              <p className="form-error" role="alert">
-                <ErrorText text={newRulesProblem} />
-              </p>
-            )}
-
-            <div className="config-act-list">
-              <RulesFileRow onLoad={loadSaveFile} disabled={busyAny} />
-            </div>
-
-            {/* The pair takes the field's own width, half each: «Сохранить» is the action, «Отмена» steps back. */}
-            <div className="config-save-actions">
-              <Button type="submit" disabled={busyAny || !newName.trim()}>
-                Сохранить
-              </Button>
-              <Button variant="tonal" onClick={cancelSave} disabled={busy === 'save'}>
-                Отмена
-              </Button>
-            </div>
-          </form>
-        ) : (
-          /* One action for the whole card, with or without sets: as wide as the card and a little taller. Its tone
-             stays tonal — «Готово» is what closes the dialog, this only starts the list. */
-          <Button variant="tonal" icon="plus" block className="config-create-set" onClick={openSave} disabled={busyAny}>
-            Создать набор
-          </Button>
-        )}
+        {/* One action for the whole card, with or without sets: as wide as the card and a little taller. Its tone
+            stays tonal — «Готово» is what closes the dialog, this only starts the list. */}
+        <Button
+          ref={createButton}
+          variant="tonal"
+          icon="plus"
+          block
+          className="config-create-set"
+          onClick={openSave}
+          disabled={busyAny}
+        >
+          Создать набор
+        </Button>
       </div>
 
       {/* «Продвинутый»: the rules as the JSON they are saved as. */}
@@ -1544,6 +1507,99 @@ export function ConfigView({ initialMode = 'simple', onRouting, onModeChange }: 
               </div>
             )}
           </div>
+        </Dialog>
+      )}
+
+      {saveOpen && (
+        <Dialog
+          title="Новый набор"
+          onClose={requestCloseSave}
+          canClose={busy === null}
+          actions={
+            <>
+              <Button variant="tonal" onClick={closeSave} disabled={busy === 'save'}>
+                Отмена
+              </Button>
+              <Button onClick={saveSet} disabled={busy === 'save' || !newName.trim()}>
+                Сохранить
+              </Button>
+            </>
+          }
+        >
+          <form
+            className="config-create-form"
+            onSubmit={(e) => {
+              e.preventDefault()
+              saveSet()
+            }}
+          >
+            <label className="field" htmlFor="config-set-name">
+              <span className="field-label">Название набора</span>
+              <input
+                id="config-set-name"
+                className="input config-rule-name"
+                autoFocus
+                maxLength={CONFIG_PROFILE_NAME_MAX}
+                autoComplete="off"
+                spellCheck={false}
+                aria-invalid={newError !== null || undefined}
+                aria-describedby={newError ? 'config-create-error' : undefined}
+                value={newName}
+                onChange={(e) => {
+                  setNewError(null)
+                  setNewName(e.target.value)
+                }}
+              />
+            </label>
+            {newError && (
+              <p className="form-error config-rule-name-error" id="config-create-error" role="alert" ref={saveError}>
+                <ErrorText text={newError} />
+              </p>
+            )}
+
+            {/* The set is not only a name: the lists are the rules it will hold, laid over the ones in force. */}
+            <RuleFields
+              idPrefix="config-create"
+              rules={newRules}
+              showBlock={newBlockShown}
+              disabled={busyAny}
+              onChange={setNewRule}
+            />
+
+            {newRulesProblem && (
+              <p className="form-error" role="alert">
+                <ErrorText text={newRulesProblem} />
+              </p>
+            )}
+
+            <div className="config-act-list">
+              <RulesFileRow onLoad={loadSaveFile} disabled={busyAny} />
+            </div>
+          </form>
+        </Dialog>
+      )}
+
+      {saveAsk && (
+        <Dialog
+          title="Отбросить изменения?"
+          onClose={() => setSaveAsk(false)}
+          actions={
+            <>
+              <Button variant="tonal" onClick={() => setSaveAsk(false)}>
+                Отмена
+              </Button>
+              <Button
+                onClick={() => {
+                  setSaveAsk(false)
+                  closeSave()
+                }}
+              >
+                Закрыть
+              </Button>
+            </>
+          }
+        >
+          <p>В новом наборе есть изменения, которые ещё не сохранены. Если закрыть, они пропадут.</p>
         </Dialog>
       )}
 

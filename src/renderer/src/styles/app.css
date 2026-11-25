@@ -5460,7 +5460,8 @@ html.fsw-bare-light {
   min-height: 0;
   overflow-y: auto;
 }
-.config-rule-form .field-label {
+.config-rule-form .field-label,
+.config-create-form .field-label {
   font-size: 13px;
   font-weight: var(--weight-medium);
   color: var(--on-surface);
@@ -5742,26 +5743,29 @@ html.fsw-bare-light {
 .config-set-actions .icon-btn-danger {
   color: var(--danger-text);
 }
-/* «Сохранить текущее как…»: the field takes the room, the button stays its own size. */
-.config-save {
+/* The new set's dialog: the name and the lists in one column, with the dialog's body taking the scroll — the
+   same shape as the rules' editor — and its pair across the width, half each. */
+.config-create-form {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 4px 0 0;
-}
-/* The pair of the name's form takes the field's width, half each: «Сохранить» is the action, «Отмена» steps
-   back — and neither is a pill of its own size pushed to the left. */
-.config-save-actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  gap: 12px;
   min-width: 0;
 }
-.config-save-actions .btn {
-  width: 100%;
+.dialog:has(.config-create-form) {
+  overflow: hidden;
+}
+.dialog:has(.config-create-form) .dialog-step {
+  flex: 1;
+  min-height: 0;
+}
+.dialog:has(.config-create-form) .dialog-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.dialog:has(.config-create-form) .dialog-actions .btn {
+  flex: 1 1 0;
   min-width: 0;
-  min-height: 48px;
-  padding: 0 12px;
 }
 /* «Создать набор»: the card's one action, the width of the card, taller and with a larger mark — with or
    without sets it is how the list grows. Tonal on purpose — «Готово» is the dialog's principal action. */
@@ -5855,12 +5859,7 @@ html.fsw-bare-light {
     /* A square, not a circle: the radius stays a corner, as the 44px row's own. */
     border-radius: 12px;
   }
-  /* The name takes a line of its own, the pair keeps its size under it — nothing is squeezed or cut. */
-  /* The name's pair keeps half the width each, a step shorter on a phone. */
-  .config-save-actions .btn {
-    min-height: 44px;
-    padding: 0 10px;
-  }
+
 }
 
 /* The rules outgrow a phone's window: the body takes the scroll, the title and the buttons stay in
