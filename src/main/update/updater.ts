@@ -42,6 +42,7 @@ export interface UpdaterDeps {
    * simulation returns. Only ever called from `ready`, with the file that download left.
    */
   install(version: string, file: string | undefined): Promise<void>
+  installFrom?(file: string): Promise<void>
   log(level: 'info' | 'warn' | 'error', message: string): void
   now?(): number
 }
@@ -54,6 +55,12 @@ export interface Updater {
   /** Stops the download where it is; `download` goes on from there. */
   pause(): void
   install(): Promise<void>
+  /**
+   * A setup the person started by hand while the application runs: it is run as the seamless update the
+   * download would have started — staged beside the running copy, handed over, swapped. The file is the
+   * installer they launched (the `.exe` or the Linux `.run`), not a downloaded folder.
+   */
+  installFrom?(file: string): Promise<void>
 }
 
 /**
@@ -181,6 +188,15 @@ export function createUpdater(deps: UpdaterDeps): Updater {
         deps.log('error', line)
         set(end)
       }
+    },
+
+    /**
+     * Started by a setup the person opened while this application runs. It is not a download of ours, so the
+     * card's state is left alone: the application either disappears into the installer's handoff or stays as
+     * it was, with the failure in the journal.
+     */
+    async installFrom(target: string) {
+      await deps.installFrom?.(target)
     }
   }
 }

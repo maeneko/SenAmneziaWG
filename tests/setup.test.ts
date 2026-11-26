@@ -8,6 +8,7 @@ import {
   defaultInstallDir,
   isSetupMode,
   isMaintenanceMode,
+  installerFileOf,
   isUpdateFromApp,
   installedAppEnv,
   parseInstallJSON,
@@ -39,6 +40,23 @@ describe('isSetupMode', () => {
 
   it('is fixed at /opt/SenAWG on Linux — the installer offers no other choice there', () => {
     expect(defaultInstallDir({}, 'linux')).toBe('/opt/SenAWG')
+  })
+})
+
+describe('installerFileOf', () => {
+  it('names the portable exe the person started, not the unpacked copy it runs as', () => {
+    const file = 'C:\\Users\\u\\Downloads\\SenAWG-0.9.3-setup.exe'
+    expect(installerFileOf({ PORTABLE_EXECUTABLE_FILE: file })).toBe(file)
+  })
+
+  it('is the .run stub on Linux', () => {
+    expect(installerFileOf({ SENAWG_RUN_FILE: '/home/u/Downloads/SenAWG-0.9.3-linux-x64.run' })).toBe(
+      '/home/u/Downloads/SenAWG-0.9.3-linux-x64.run'
+    )
+  })
+
+  it('is nothing from `npm run dev -- --setup`, which installs nothing', () => {
+    expect(installerFileOf({})).toBeNull()
   })
 })
 

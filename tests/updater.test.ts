@@ -34,6 +34,21 @@ function updater(source: UpdateSource, extra: Partial<UpdaterDeps> = {}) {
   return { u, sent, logs, kinds: () => sent.map((s) => s.kind) }
 }
 
+describe('installFrom', () => {
+  it('runs the installer the person started, and leaves the card alone', async () => {
+    const files: string[] = []
+    const { u, sent } = updater(server(), { installFrom: async (file) => void files.push(file) })
+    await u.installFrom?.('C:\\Downloads\\SenAWG-0.9.3-setup.exe')
+    expect(files).toEqual(['C:\\Downloads\\SenAWG-0.9.3-setup.exe'])
+    expect(sent).toEqual([])
+  })
+
+  it('does nothing when the update machinery has no seam for it', async () => {
+    const { u } = updater(server())
+    await expect(u.installFrom?.('C:\\Downloads\\SenAWG-0.9.3-setup.exe')).resolves.toBeUndefined()
+  })
+})
+
 describe('updater', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())

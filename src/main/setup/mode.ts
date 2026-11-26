@@ -15,6 +15,22 @@ export function isSetupMode(argv: readonly string[], env: NodeJS.ProcessEnv): bo
 }
 
 /**
+ * The file the person started: the portable exe (or the Linux `.run` stub) the build unpacked itself from,
+ * not the copy in the temporary folder it runs as. Null from `npm run dev -- --setup`, which installs nothing.
+ */
+export function installerFileOf(env: NodeJS.ProcessEnv = process.env): string | null {
+  return env['PORTABLE_EXECUTABLE_FILE'] || env['SENAWG_RUN_FILE'] || null
+}
+
+/**
+ * A setup started by hand while the application runs: the taken single-instance lock is not a dead end, the
+ * installer names itself in this payload and the application runs it as the seamless update it would have
+ * started itself (update/index.ts), staging beside the running copy and swapping once this process is gone.
+ * The setup then exits as it always did — nothing shows an installer over a running application.
+ */
+export const SETUP_HANDOFF_KEY = 'senawgSetup'
+
+/**
  * `senawg --maintenance` on Linux: the installed application opens as the installer's «уже установлен» screen —
  * open, update or remove it — since a Linux desktop has no «Программы и компоненты» to remove it from. From
  * `npm run dev` it works on any system, for the screen's sake.

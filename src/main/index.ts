@@ -45,10 +45,12 @@ import {
   isSetupMode,
   isMaintenanceMode,
   isUpdateFromApp,
+  installerFileOf,
   readInstalledDir,
   readInstalledVersion,
   seamlessOf,
   MAINTENANCE_FLAG,
+  SETUP_HANDOFF_KEY,
   updatedOf,
   waitForExit,
   waitPidOf
@@ -488,6 +490,8 @@ function registerIpc(): void {
         : null,
     activeTunnelId: () => manager.snapshot().activeId
   })
+  // A setup started by hand over this application (second-instance above) runs through the same path.
+  installFromInstaller = (file) => updater.installFrom?.(file) ?? Promise.resolve()
 
   handle(IPC.getState, () => manager.snapshot())
   handle(IPC.previewLink, (_e, link: string) => parse(link))
@@ -899,27 +903,66 @@ function registerIpc(): void {
   handle(IPC.installUpdate, () => updater.install())
 }
 
+/**
+ * The update machinery, once the application proper has started (`registerIpc`): a setup started by hand is
+ * run through it as the seamless update. Null in setup mode and before the bridge is up.
+ */
+let installFromInstaller: ((file: string) => Promise<void>) | null = null
+/** The installer being run that way right now, so a second double-click does not start a second swap. */
+let installFromFile: string | null = null
+
 // Two windows would mean two UIs steering one tunnel. The update screen started by «Перезапустить и
 // обновить» comes up while that application is still closing, and must not take it for a second window.
 const primary = waitForExit(setupMode ? waitPidOf(process.argv) : null).then(async () => {
-  let got = app.requestSingleInstanceLock()
+  // A setup the person started by hand while this application runs: the taken lock is not a dead end, the
+  // payload tells the running application which installer it is and it runs it as the seamless update.
+  const handoff = setupMode && !seamlessOf(process.argv) ? { [SETUP_HANDOFF_KEY]: installerFileOf() } : undefined
+  let got = app.requestSingleInstanceLock(handoff)
   // `--maintenance` over a running application: that one is asked to close (second-instance below) and given
   // a few seconds to let go of the lock — removing it under itself would only start its service again.
   for (let i = 0; !got && maintenanceMode && i < 25; i++) {
     await new Promise((resolve) => setTimeout(resolve, 200))
-    got = app.requestSingleInstanceLock()
+    got = app.requestSingleInstanceLock(handoff)
   }
   if (!got) app.quit()
   return got
 })
-app.on('second-instance', (_e, argv) => {
+app.on('second-instance', (_e, argv, _cwd, data) => {
   if (!setupMode && argv.includes(MAINTENANCE_FLAG)) {
     app.releaseSingleInstanceLock()
     app.quit()
     return
   }
+  const installer = (data as Record<string, unknown> | undefined)?.[SETUP_HANDOFF_KEY]
+  if (!setupMode && typeof installer === 'string' && installer) {
+    void startSeamlessFromInstaller(installer)
+    return
+  }
   showWindow()
 })
+
+/**
+ * The setup that was started by hand over this application: the same seamless update a downloaded installer
+ * runs — staged beside the running copy, window handed over, swapped, the new version up. The setup itself
+ * exits with the lock it could not take.
+ */
+async function startSeamlessFromInstaller(file: string): Promise<void> {
+  // One installer at a time: a second double-click while the first stages would put two swaps side by side.
+  if (!installFromInstaller || installFromFile) {
+    showWindow()
+    return
+  }
+  installFromFile = file
+  logger.info(`Установщик запущен поверх работающего приложения — обновляюсь без перезапуска вручную: ${file}`)
+  try {
+    await installFromInstaller(file)
+  } catch (err) {
+    logger.error(failureLine(err))
+    showWindow()
+  } finally {
+    installFromFile = null
+  }
+}
 
 /** From the tray, or a second launch: the window back from wherever it went. */
 function showWindow(): void {

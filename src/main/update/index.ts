@@ -96,7 +96,18 @@ export function startUpdater(host: {
     automatic: host.automatic,
     send: (state) => host.send(IPC.updateState, state),
     log: host.log,
-    install
+    install,
+    installFrom: async (file) => {
+      // The installer the person launched, run as the seamless update a download starts: it stages beside the
+      // installed copy, opens its window over this one once staged, and this process quits on that marker.
+      if (process.platform === 'darwin') throw new AppError('UPD-17', undefined, 'на macOS установщика нет')
+      const win = host.windowState()
+      await restartInto(file, {
+        bounds: win?.bounds ?? null,
+        maximized: win?.maximized ?? false,
+        reconnect: host.activeTunnelId()
+      })
+    }
   })
 
   // Only the scheduled checks obey the switch; «Проверить обновления» always works.
