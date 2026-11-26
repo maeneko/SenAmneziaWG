@@ -34,6 +34,10 @@ const ROUTE_QUIET_MS = 60_000
 const AUTO_RECONNECT_MS = [2_000, 10_000, 30_000]
 /** Healthy this long: that trouble is over, and the next one gets all its attempts again. */
 const AUTO_RESET_MS = 120_000
+/** Settings changed under a live tunnel: no automatic reconnect more often than this. */
+const SETTINGS_RECONNECT_GAP_MS = 60_000
+/** Settings that keep changing back to back: past this many reconnects the person decides. */
+const SETTINGS_RECONNECT_TRIES = 3
 /** After the computer wakes, how long the handshake has to come back by itself. */
 const WAKE_GRACE_MS = 20_000
 
@@ -110,6 +114,11 @@ export class TunnelManager {
   private autoDueAt = 0
   private healthySince = 0
   private autoGaveUp = false
+  /** Automatic reconnects after a settings change: when the last one happened, how many in a row, whether the journal was told. */
+  private settingsAutoAt = 0
+  private settingsAutoTries = 0
+  private settingsAutoGaveUp = false
+  private settingsTimer: NodeJS.Timeout | null = null
   /** When the computer woke while connected; 0 once the handshake is back. */
   private wokeAt = 0
 
@@ -168,7 +177,9 @@ export class TunnelManager {
       this.needsCleanup = true
       if (opts.cleanup && !this.controller.asksEachTime) {
         this.log.warn('Прошлое подключение завершилось без отключения (перезагрузка или сбой) — восстанавливаю сетевые настройки')
-        return this.cleanup()
+        // The failure is already in the journal: start-up goes on, and the window can offer the restore again.
+        await this.cleanup().catch(() => {})
+        return
       }
       this.log.warn(
         'Прошлое подключение завершилось без отключения (перезагрузка или сбой): его DNS и маршрут до сервера ' +
@@ -178,7 +189,11 @@ export class TunnelManager {
     this.push()
   }
 
-  /** Removes a dead session's DNS override and routes. */
+  /**
+   * Removes a dead session's DNS override and routes. A real failure is thrown (TUN-18 for anything outside the
+   * catalog), so the window can keep the notice and say what happened; a cancelled prompt is the person's answer,
+   * not an error.
+   */
   async cleanup(): Promise<void> {
     if (this.busy) throw new AppError('TUN-04')
     if (this.active) throw new AppError('TUN-05')
@@ -190,8 +205,13 @@ export class TunnelManager {
       this.needsCleanup = false
       this.log.info('Сетевые настройки восстановлены')
     } catch (err) {
-      if (err instanceof UserCancelledError) this.log.info('Восстановление отменено пользователем')
-      else this.log.error(`Не удалось восстановить сеть: ${err instanceof Error ? err.message : String(err)}`)
+      if (err instanceof UserCancelledError) {
+        this.log.info('Восстановление отменено пользователем')
+      } else {
+        const failed = asAppError(err, 'TUN-18')
+        this.log.error(failureLine(failed))
+        throw failed
+      }
     } finally {
       this.busy = false
       this.push()
@@ -203,6 +223,7 @@ export class TunnelManager {
     if (this.busy) throw new AppError('TUN-04')
     if (this.active?.id === id) return
     this.resetAuto()
+    this.resetSettingsAuto()
     await this.start(id)
   }
 
@@ -211,7 +232,30 @@ export class TunnelManager {
     if (this.busy) throw new AppError('TUN-04')
     if (!this.active) throw new AppError('TUN-06')
     this.resetAuto()
+    this.resetSettingsAuto()
     await this.start(this.active.id)
+  }
+
+  /**
+   * A server revision or the routing rules changed under a live tunnel: bring it up again with the new settings.
+   * The callers that discover such a change (sen/manager.ts, the config dialog) do not touch the tunnel themselves:
+   * the manager knows whether a reconnect is safe, how often it may happen and when to stop asking.
+   *
+   * Nothing is done unless that very tunnel is up and no operation is under way. One reconnect per
+   * SETTINGS_RECONNECT_GAP_MS; after SETTINGS_RECONNECT_TRIES in a row the notice is left as information for the
+   * person and the journal says so. A quiet spell of AUTO_RESET_MS starts the count afresh.
+   */
+  reconnectForSettings(id: string, reason: string, delayMs = 0): boolean {
+    const now = Date.now()
+    if (!this.settingsAllowed(id, now)) return false
+    if (delayMs <= 0) return this.settingsReconnect(id, reason, now)
+    if (this.settingsTimer) return false
+    this.settingsTimer = setTimeout(() => {
+      this.settingsTimer = null
+      this.settingsReconnect(id, reason, Date.now())
+    }, delayMs)
+    this.settingsTimer.unref?.()
+    return true
   }
 
   /** The computer woke up: if the handshake does not come back by itself, the tunnel is brought up again. */
@@ -377,6 +421,8 @@ export class TunnelManager {
   dispose(): void {
     this.stopPolling()
     this.tail.stop()
+    if (this.settingsTimer) clearTimeout(this.settingsTimer)
+    this.settingsTimer = null
   }
 
   /** The removal screen is up: nothing may talk to the service any more (it would start it again). */
@@ -427,6 +473,48 @@ export class TunnelManager {
   private resetAuto(): void {
     this.autoTries = 0
     this.autoGaveUp = false
+  }
+
+  /** A connect or reconnect by hand gives the settings changes their attempts back and drops a planned one. */
+  private resetSettingsAuto(): void {
+    this.settingsAutoAt = 0
+    this.settingsAutoTries = 0
+    this.settingsAutoGaveUp = false
+    if (this.settingsTimer) clearTimeout(this.settingsTimer)
+    this.settingsTimer = null
+  }
+
+  /** Whether a settings reconnect of `id` is safe now; a long quiet spell since the last one starts the count afresh. */
+  private settingsAllowed(id: string, now: number): boolean {
+    if (this.busy || this.switching) return false
+    if (!this.active || this.active.id !== id) return false
+    if (this.states.get(id)?.status !== 'up') return false
+    if (this.settingsAutoTries && now - this.settingsAutoAt >= AUTO_RESET_MS) {
+      this.settingsAutoTries = 0
+      this.settingsAutoGaveUp = false
+    }
+    if (this.settingsAutoTries >= SETTINGS_RECONNECT_TRIES) {
+      if (!this.settingsAutoGaveUp) {
+        this.settingsAutoGaveUp = true
+        this.log.warn(
+          `Настройки меняются снова и снова: автоматическое переподключение остановлено после ${SETTINGS_RECONNECT_TRIES} раз подряд — переподключитесь вручную`
+        )
+      }
+      return false
+    }
+    if (this.settingsAutoTries && now - this.settingsAutoAt < SETTINGS_RECONNECT_GAP_MS) return false
+    return true
+  }
+
+  private settingsReconnect(id: string, reason: string, now: number): boolean {
+    if (!this.settingsAllowed(id, now)) return false
+    this.settingsAutoTries++
+    this.settingsAutoAt = now
+    this.log.info(
+      `Переподключаюсь сам после изменения настроек (попытка ${this.settingsAutoTries} из ${SETTINGS_RECONNECT_TRIES}): ${reason}`
+    )
+    void this.start(id).catch((err: unknown) => this.log.error(failureLine(err)))
+    return true
   }
 
   /** What the card would ask the user to fix by reconnecting; null when there is nothing of the kind. */

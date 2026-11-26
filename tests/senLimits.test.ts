@@ -145,7 +145,8 @@ function makeHost() {
       connect: vi.fn(async () => {}),
       disconnect: vi.fn(async () => {}),
       reconnect: vi.fn(async () => {}),
-      forget: vi.fn()
+      forget: vi.fn(),
+      reconnectForSettings: vi.fn(() => true)
     },
     log: { info: vi.fn(), warn: vi.fn() },
     changed: vi.fn()

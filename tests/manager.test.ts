@@ -64,6 +64,14 @@ describe('stale session after a reboot', () => {
     expect(state().needsCleanup).toBe(true)
   })
 
+  it('a failed restore keeps the warning and gives the window the error', async () => {
+    const { manager, state, log } = setup({ cleanup: vi.fn(async () => { throw new Error('boom') }) })
+    await manager.init()
+    await expect(manager.cleanup()).rejects.toMatchObject({ errorCode: 'TUN-18' })
+    expect(state().needsCleanup).toBe(true)
+    expect(log.list().some((e) => e.level === 'error' && e.message.startsWith('[TUN-18]'))).toBe(true)
+  })
+
   it('a successful connect clears it (awg.sh up removes leftovers first)', async () => {
     const { manager, state } = setup()
     await manager.init()
@@ -558,6 +566,113 @@ describe('reconnecting by itself', () => {
     expect(controller.up).toHaveBeenCalledTimes(2)
     expect(controller.up.mock.calls[1][2]).toBe(true)
     expect(state().activeId).toBe('t1')
+  })
+})
+
+describe('reconnecting after the settings changed', () => {
+  const fresh = () => ({ rxBytes: 1, txBytes: 1, lastHandshakeSec: Math.floor(Date.now() / 1000) })
+
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }))
+  afterEach(() => vi.useRealTimers())
+
+  async function running(over: Record<string, unknown> = {}) {
+    const s = setup({ hasStaleState: vi.fn(async () => false), stats: vi.fn(async () => fresh()), ...over })
+    await s.manager.connect('t1')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(s.state().states.t1.status).toBe('up')
+    return s
+  }
+
+  it('brings an up tunnel back with the new settings, and says why in the journal', async () => {
+    const { manager, controller, log } = await running()
+    expect(manager.reconnectForSettings('t1', 'сервер обновил настройки')).toBe(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(controller.up).toHaveBeenCalledTimes(2)
+    expect(log.list().some((e) => e.message === 'Переподключаюсь сам после изменения настроек (попытка 1 из 3): сервер обновил настройки')).toBe(true)
+    manager.dispose()
+  })
+
+  it('is not done twice within 60 seconds', async () => {
+    const { manager, controller } = await running()
+    expect(manager.reconnectForSettings('t1', 'новый rev')).toBe(true)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(controller.up).toHaveBeenCalledTimes(2)
+    expect(manager.reconnectForSettings('t1', 'ещё один rev')).toBe(false)
+    await vi.advanceTimersByTimeAsync(59_000)
+    expect(manager.reconnectForSettings('t1', 'ещё один rev')).toBe(true)
+    await vi.advanceTimersByTimeAsync(0)
+    manager.dispose()
+    expect(controller.up).toHaveBeenCalledTimes(3)
+  })
+
+  it('stops after three in a row and leaves the notice to the person', async () => {
+    const { manager, controller, log } = await running()
+    for (let i = 1; i <= 3; i++) {
+      expect(manager.reconnectForSettings('t1', `rev ${i}`)).toBe(true)
+      await vi.advanceTimersByTimeAsync(1_000)
+      await vi.advanceTimersByTimeAsync(60_000)
+    }
+    expect(controller.up).toHaveBeenCalledTimes(4)
+    expect(manager.reconnectForSettings('t1', 'rev 4')).toBe(false)
+    expect(controller.up).toHaveBeenCalledTimes(4)
+    expect(log.list().filter((e) => e.level === 'warn' && e.message.includes('автоматическое переподключение остановлено'))).toHaveLength(1)
+    manager.dispose()
+  })
+
+  it('does nothing when no tunnel is up', async () => {
+    const { manager, controller } = setup({ hasStaleState: vi.fn(async () => false) })
+    expect(manager.reconnectForSettings('t1', 'новые правила')).toBe(false)
+    await vi.advanceTimersByTimeAsync(10_000)
+    manager.dispose()
+    expect(controller.up).not.toHaveBeenCalled()
+  })
+
+  it('does nothing while another operation is under way', async () => {
+    const { manager, controller, state } = await running()
+    const reconnecting = manager.reconnect()
+    expect(state().busy).toBe(true)
+    expect(manager.reconnectForSettings('t1', 'новые правила')).toBe(false)
+    await reconnecting
+    manager.dispose()
+    expect(controller.up).toHaveBeenCalledTimes(2)
+  })
+
+  it('a delayed reconnect (the routing dialog) waits for the dialog to close', async () => {
+    const { manager, controller } = await running()
+    expect(manager.reconnectForSettings('t1', 'правила маршрутизации изменены', 2_000)).toBe(true)
+    await vi.advanceTimersByTimeAsync(1_999)
+    expect(controller.up).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(2)
+    expect(controller.up).toHaveBeenCalledTimes(2)
+    manager.dispose()
+  })
+
+  it('a manual reconnect is refused while the automatic one is under way: the button is disabled for that time', async () => {
+    const { manager, controller } = await running()
+    expect(manager.reconnectForSettings('t1', 'новый rev')).toBe(true)
+    await expect(manager.reconnect()).rejects.toThrow(/^TUN-04:/)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(controller.up).toHaveBeenCalledTimes(2)
+    // Once the automatic reconnect is over, the button works again.
+    await manager.reconnect()
+    manager.dispose()
+    expect(controller.up).toHaveBeenCalledTimes(3)
+  })
+
+  it('a manual reconnect gives the attempts back', async () => {
+    const { manager, controller } = await running()
+    for (let i = 1; i <= 3; i++) {
+      manager.reconnectForSettings('t1', `rev ${i}`)
+      await vi.advanceTimersByTimeAsync(1_000)
+      await vi.advanceTimersByTimeAsync(60_000)
+    }
+    expect(manager.reconnectForSettings('t1', 'rev 4')).toBe(false)
+    await manager.reconnect()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(manager.reconnectForSettings('t1', 'rev 5')).toBe(true)
+    await vi.advanceTimersByTimeAsync(0)
+    manager.dispose()
+    expect(controller.up).toHaveBeenCalledTimes(6)
   })
 })
 

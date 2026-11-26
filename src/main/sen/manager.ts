@@ -66,6 +66,11 @@ export interface SenHost {
     disconnect: (id: string) => Promise<void>
     reconnect: () => Promise<void>
     forget: (id: string) => void
+    /**
+     * A new rev is waiting for a live tunnel: let the tunnel manager decide whether it may be brought up again
+     * now (it knows about a running operation, the throttle and the limit of attempts) and do it.
+     */
+    reconnectForSettings: (id: string, reason: string, delayMs?: number) => boolean
   }
   log: { info: (m: string) => void; warn: (m: string) => void }
   /** The list or a status changed: push the state to the window. */
@@ -110,8 +115,10 @@ const withTimeout = <T>(p: Promise<T>, ms: number): Promise<T | undefined> =>
   Promise.race([p, sleep(ms, undefined, { ref: false })])
 
 export class SenManager {
-  /** Master keys whose server has newer settings than a running tunnel uses (applied on the next connect). */
-  private readonly pending = new Set<string>()
+  /** Master keys whose server has newer settings than a running tunnel uses, and the rev of those settings. */
+  private readonly pending = new Map<string, string>()
+  /** The rev an automatic reconnect was already tried for: one attempt per revision, not one per poll. */
+  private readonly autoRev = new Map<string, string>()
   /** One exchange with a given master key at a time: a refresh must not interleave with a rekey. */
   private readonly locks = new Map<string, Promise<unknown>>()
   /** This key's settings exchange that is running right now, if any: a poll must not add another. */
@@ -401,17 +408,42 @@ export class SenManager {
     // key's one exchange and adds nothing, and a connect waits for it instead of asking behind it. What comes
     // after the lock — a reconnect — is not part of the exchange, so a connect it causes does not wait on itself.
     this.inFlight.set(id, settings)
+    let result: Outcome | 'failed' = 'failed'
     try {
-      const result = await settings
+      result = await settings
       this.host.changed()
       // Outside the lock: reconnecting comes back here for the settings (beforeConnect). A forced refresh is
-      // part of a connect that is being made anyway, and leaves that to its caller.
+      // part of a connect that is being made anyway, and leaves that to its caller. A rekey is already applied,
+      // so the connect hook finds this exchange finished and adds no request of its own.
       if (result === 'rekeyed' && !opts.force) await this.host.tunnels.reconnect().catch(() => {})
       if (result === 'failed' && !opts.force) await this.lapse(id)
-      return result
     } finally {
       if (this.inFlight.get(id) === settings) this.inFlight.delete(id)
     }
+    // A pending rev was not applied to the running tunnel, so the reconnect must not start while inFlight still
+    // points at this exchange: its connect hook has to make the forced refresh that applies the new rev first.
+    if (result === 'pending' && !opts.force) this.autoApplyPending(id)
+    return result
+  }
+
+  /**
+   * A rev the server sent cannot be applied to the live tunnel. Reconnecting is usually what the person would
+   * do next, so it is done here: once per rev, and only for a tunnel that is up and idle (the tunnel manager
+   * checks that, along with the 60 s throttle and the three-in-a-row limit). A refused or failed attempt leaves
+   * the usual path: the notice stays, and the next manual connect applies the settings.
+   */
+  private autoApplyPending(id: string): void {
+    const rev = this.pending.get(id)
+    if (rev === undefined || this.autoRev.get(id) === rev) return
+    const sub = getSubscription(id)
+    if (!sub) return
+    const running = Object.values(sub.tunnels).find((t) => this.host.tunnels.isActive(t.tunnelId))
+    if (!running) return
+    this.autoRev.set(id, rev)
+    this.host.tunnels.reconnectForSettings(
+      running.tunnelId,
+      `мастер-ключ «${sub.name}»: сервер обновил настройки (rev ${rev})`
+    )
   }
 
   /**
@@ -495,7 +527,7 @@ export class SenManager {
     }
     // A rekey cannot wait: the server has asked for a new key, and holding on to the old one helps no one.
     if (running && !force && !cfg.rekey) {
-      this.pending.add(id)
+      this.pending.set(id, cfg.rev)
       this.patch(id, { endpoints: cfg.endpoints })
       this.host.log.info(`Мастер-ключ «${sub.name}»: сервер обновил настройки — они применятся при следующем подключении`)
       return 'pending'
@@ -665,6 +697,7 @@ export class SenManager {
     if (sub.login) this.keepAccount(sub.login)
     deleteSubscription(sub.id)
     this.pending.delete(sub.id)
+    this.autoRev.delete(sub.id)
   }
 
   /** Remembers the account, once: a login with an access token takes the place of the same one without. */

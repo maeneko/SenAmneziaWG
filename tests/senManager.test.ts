@@ -158,7 +158,8 @@ function makeHost(platform: 'macos' | 'windows' | 'linux' = 'macos') {
       connect: vi.fn(async () => {}),
       disconnect: vi.fn(async (id: string) => void active.delete(id)),
       reconnect: vi.fn(async () => {}),
-      forget: vi.fn()
+      forget: vi.fn(),
+      reconnectForSettings: vi.fn((_id: string, _reason: string, _delayMs?: number) => true)
     },
     log: { info: vi.fn(), warn: vi.fn() },
     changed: vi.fn()
@@ -450,6 +451,60 @@ describe('refresh', () => {
     expect(new Set(ts).size).toBe(ts.length)
     expect(ts).toEqual([...ts].sort((a, b) => a - b))
     expect(listSubscriptions()[0].lastTs).toBe(ts[ts.length - 1])
+  })
+})
+
+describe('applying a new rev by itself', () => {
+  it('asks for one reconnect per rev, not one per poll', async () => {
+    const { m, tunnel, subId } = await added()
+    active.add(tunnel.id)
+    srv.rev = 'r2'
+
+    expect(await m.refresh(subId)).toBe('pending')
+    expect(host.tunnels.reconnectForSettings).toHaveBeenCalledOnce()
+    expect(host.tunnels.reconnectForSettings).toHaveBeenCalledWith(
+      tunnel.id,
+      expect.stringContaining('Семья')
+    )
+
+    // The same rev seen again (the poll is repeated) is not another attempt.
+    expect(await m.refresh(subId)).toBe('pending')
+    expect(host.tunnels.reconnectForSettings).toHaveBeenCalledOnce()
+
+    // A newer rev is a new attempt.
+    srv.rev = 'r3'
+    expect(await m.refresh(subId)).toBe('pending')
+    expect(host.tunnels.reconnectForSettings).toHaveBeenCalledTimes(2)
+    expect(host.tunnels.reconnectForSettings).toHaveBeenLastCalledWith(tunnel.id, expect.stringContaining('r3'))
+  })
+
+  it('does nothing while the tunnel is down: the settings wait for the next connect', async () => {
+    const { m, subId } = await added()
+    srv.rev = 'r2'
+    expect(await m.refresh(subId)).toBe('applied')
+    expect(host.tunnels.reconnectForSettings).not.toHaveBeenCalled()
+  })
+
+  it('leaves a reconnect the tunnel manager refused (an operation is under way) as one attempt', async () => {
+    host.tunnels.reconnectForSettings.mockReturnValue(false)
+    const { m, tunnel, subId } = await added()
+    active.add(tunnel.id)
+    srv.rev = 'r2'
+
+    expect(await m.refresh(subId)).toBe('pending')
+    expect(host.tunnels.reconnectForSettings).toHaveBeenCalledOnce()
+    // Not retried on the next poll; the notice stays and a manual connect applies the settings.
+    expect(await m.refresh(subId)).toBe('pending')
+    expect(host.tunnels.reconnectForSettings).toHaveBeenCalledOnce()
+    expect(m.views()[0].pendingRev).toBe(true)
+  })
+
+  it('does not ask when the poll itself was forced (the connect applies the settings anyway)', async () => {
+    const { m, tunnel, subId } = await added()
+    active.add(tunnel.id)
+    srv.rev = 'r2'
+    expect(await m.refresh(subId, { force: true })).toBe('applied')
+    expect(host.tunnels.reconnectForSettings).not.toHaveBeenCalled()
   })
 })
 

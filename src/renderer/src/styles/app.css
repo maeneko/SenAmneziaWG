@@ -1523,7 +1523,11 @@ html[data-platform='other'] .titlebar-drag {
   color: var(--on-secondary-container);
 }
 
-.notice-warn {
+/* A warning, and a notice that is news rather than a fault — «настройки применятся позже», «правила
+   изменены», «сеть не восстановлена»: one warm ground for both, because that is the tone these lines have
+   always had. */
+.notice-warn,
+.notice-info {
   padding: 8px 8px 8px 16px;
   background: var(--tertiary-container);
   color: var(--on-tertiary-container);

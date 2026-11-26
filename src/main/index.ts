@@ -820,7 +820,17 @@ function registerIpc(): void {
 
   handle(IPC.configState, () => config.configState())
   handle(IPC.configActive, () => config.configActive())
-  handle(IPC.applyConfigJson, (_e, json: unknown) => config.applyConfigJson(typeof json === 'string' ? json : ''))
+  handle(IPC.applyConfigJson, (_e, json: unknown) => {
+    const before = JSON.stringify(loadSettings().routing)
+    const result = config.applyConfigJson(typeof json === 'string' ? json : '')
+    // The rules are on disk; a live tunnel needs them too. The dialog closes first (the short pause), and the
+    // tunnel manager decides whether a reconnect is safe right now.
+    if (result.ok && JSON.stringify(loadSettings().routing) !== before) {
+      const activeId = manager.snapshot().activeId
+      if (activeId) manager.reconnectForSettings(activeId, 'правила маршрутизации изменены', 2_000)
+    }
+    return result
+  })
   handle(IPC.exportConfig, () => config.exportConfig())
   handle(IPC.importConfig, () => config.importConfig())
   handle(IPC.configLoadFile, () => config.configLoadFile())
@@ -1003,7 +1013,8 @@ function startApp(): void {
       connect: (id) => manager.connect(id),
       disconnect: (id) => manager.disconnect(id),
       reconnect: () => manager.reconnect(),
-      forget: (id) => manager.forget(id)
+      forget: (id) => manager.forget(id),
+      reconnectForSettings: (id, reason, delayMs) => manager.reconnectForSettings(id, reason, delayMs)
     },
     log: logger,
     changed: () => {

@@ -34,6 +34,7 @@ import { useLayoutMode } from './hooks/useLayoutMode'
 import { useLogs } from './hooks/useLogs'
 import { useUiSettings } from './hooks/useUiSettings'
 import { errorText } from './lib/errors'
+import { AutoCleanup, type CleanupPhase } from './lib/autoCleanup'
 import { syncDevices } from './lib/keyDevices'
 import { syncProfiles } from './lib/profiles'
 import type { PingModel } from './lib/ping'
@@ -202,6 +203,44 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     if (connectedNow === null) setSplitStale(false)
   }, [connectedNow])
+  // The rules are applied by an automatic reconnect: once an operation has run and a tunnel is still there,
+  // the notice has said its piece and goes. If the reconnect was refused, it stays as information.
+  const splitBusy = useRef(false)
+  useEffect(() => {
+    if (!splitStale) {
+      splitBusy.current = false
+      return
+    }
+    if (state?.busy) {
+      splitBusy.current = true
+      return
+    }
+    if (splitBusy.current && state?.activeId !== null) {
+      splitBusy.current = false
+      setSplitStale(false)
+    }
+  }, [splitStale, state?.busy, state?.activeId])
+  // Leftovers of a dead session are restored once, by the window itself: no button, and no second attempt.
+  const autoCleanup = useRef<AutoCleanup | null>(null)
+  if (!autoCleanup.current) autoCleanup.current = new AutoCleanup(() => window.awg.cleanup())
+  const [cleanupPhase, setCleanupPhase] = useState<CleanupPhase>({ status: 'idle' })
+  useEffect(() => {
+    // A connect already under way removes the leftovers itself: wait for it instead of racing the busy manager.
+    if (!state?.needsCleanup || state.activeId !== null || state.busy) return
+    const runner = autoCleanup.current!
+    if (runner.attempted()) {
+      setCleanupPhase(runner.phase())
+      return
+    }
+    setCleanupPhase({ status: 'running' })
+    let alive = true
+    void runner.start().then((phase) => {
+      if (alive) setCleanupPhase(phase)
+    })
+    return () => {
+      alive = false
+    }
+  }, [state?.needsCleanup, state?.activeId, state?.busy])
   // The lab's panel (src/renderer/demo) raises the one warning this screen keeps in its own state: the rules changed
   // while the routing editor was open. Only the lab sends this.
   useEffect(() => {
@@ -659,17 +698,23 @@ export default function App(): React.JSX.Element {
               ) : (
                 <>
                   {state.needsCleanup && !activeId && (
-                    <div className="notice notice-warn" role="status">
+                    <div className="notice notice-info" role="status">
                       <span>
-                        Прошлое подключение завершилось без отключения — его DNS и маршрут до сервера могут быть ещё
-                        применены.
+                        {cleanupPhase.status === 'running'
+                          ? 'Прошлое подключение завершилось без отключения. Восстанавливаем сеть…'
+                          : cleanupPhase.status === 'error'
+                            ? <>Прошлое подключение завершилось без отключения. <ErrorText text={`Не удалось восстановить сеть: ${cleanupPhase.message}`} /></>
+                            : 'Прошлое подключение завершилось без отключения — его DNS и маршрут до сервера могут быть ещё применены.'}
                       </span>
                       <IconButton
                         icon="refresh"
                         className="notice-action"
                         label="Восстановить сеть"
                         disabled={busy}
-                        onClick={() => void run(() => window.awg.cleanup())}
+                        onClick={() => {
+                          setCleanupPhase({ status: 'running' })
+                          void autoCleanup.current!.retry().then(setCleanupPhase)
+                        }}
                       />
                     </div>
                   )}
@@ -701,10 +746,14 @@ export default function App(): React.JSX.Element {
                     </div>
                   )}
                   {currentSub?.pendingRev && activeId === current?.id && !state.degraded && (
-                    <div className="notice notice-warn" role="status">
-                      <span>Сервер обновил настройки. Они применятся при следующем подключении.</span>
+                    <div className="notice notice-info" role="status">
+                      <span>
+                        {busy
+                          ? 'Сервер обновил настройки. Переподключаемся…'
+                          : 'Сервер обновил настройки. Они применятся при следующем подключении.'}
+                      </span>
                       <IconButton
-                        icon="power"
+                        icon="refresh"
                         className="notice-action"
                         label="Переподключиться"
                         disabled={busy}
@@ -713,17 +762,18 @@ export default function App(): React.JSX.Element {
                     </div>
                   )}
                   {splitStale && activeId && (
-                    <div className="notice notice-warn" role="status">
-                      <span>Правила маршрутизации изменены. Они применятся при переподключении.</span>
+                    <div className="notice notice-info" role="status">
+                      <span>
+                        {busy
+                          ? 'Правила маршрутизации изменены. Переподключаемся…'
+                          : 'Правила маршрутизации изменены. Они применятся при переподключении.'}
+                      </span>
                       <IconButton
-                        icon="power"
+                        icon="refresh"
                         className="notice-action"
                         label="Переподключиться"
                         disabled={busy}
-                        onClick={() => {
-                          setSplitStale(false)
-                          void run(() => window.awg.reconnect())
-                        }}
+                        onClick={() => void run(() => window.awg.reconnect())}
                       />
                     </div>
                   )}
