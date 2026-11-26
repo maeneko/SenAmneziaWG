@@ -4740,7 +4740,8 @@ html[data-platform='other'] .titlebar-drag {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
-/* What the rules do: whole, never squeezed by the name beside it; accented while a list is in force. */
+/* What the rules do — the chip's own words while no set is behind them: whole, accented while a list is in
+   force. */
 .split-chip-text {
   flex: none;
   color: var(--on-surface);
@@ -4748,14 +4749,6 @@ html[data-platform='other'] .titlebar-drag {
 }
 .split-chip-on .split-chip-text {
   color: var(--primary);
-}
-/* The bar and the set: the tail gives way first, and the name alone is cut. A bar, not a dot — the routing
-   summary has a «·» of its own, and two of them in one line would read as one list. */
-.split-chip-divider {
-  flex: none;
-  width: 1px;
-  height: 14px;
-  background: var(--outline);
 }
 .split-chip-set {
   display: flex;

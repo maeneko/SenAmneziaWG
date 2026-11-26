@@ -178,6 +178,22 @@ export default function App(): React.JSX.Element {
       alive = false
     }
   }, [ui.routing, splitOpen])
+  /** The chip's name field: its tooltip says the whole name only while the name has to be cut. */
+  const chipName = useRef<HTMLSpanElement>(null)
+  const [chipNameCut, setChipNameCut] = useState(false)
+  useEffect(() => {
+    const el = chipName.current
+    if (!el) {
+      setChipNameCut(false)
+      return
+    }
+    const check = (): void => setChipNameCut(el.scrollWidth > el.clientWidth + 1)
+    check()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(check)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [activeSet, ui.routing])
   /** Raised when the rules come back from the file page: the rules' own editor starts afresh on them. */
   const [routingRev, setRoutingRev] = useState(0)
   const [splitStale, setSplitStale] = useState(false)
@@ -425,6 +441,8 @@ export default function App(): React.JSX.Element {
   }
 
   const routing = routingSummary(ui.routing, routingOptions?.caps)
+  /** The chip names its set while that set's rules are the ones in force — and says what the rules do otherwise. */
+  const showSet = activeSet !== null && activeSet !== '' && routing.on
   const openSplit = (): void => {
     splitAtOpen.current = routingKey(ui.routing)
     setSplitConfig(false)
@@ -508,25 +526,26 @@ export default function App(): React.JSX.Element {
       usage={atTop ? usageNode : undefined}
       extra={
         routingOptions?.can ? (
-          /* One chip, two facts: what the rules do, and the set they came from — after a dot, quieter. */
+          /* One fact, not two: the set the rules came from when there is one — otherwise what the rules do. The
+             name only stands while the rules are in force, so a stale name never outlives its rules. */
           <button
             type="button"
             className={`split-chip${routing.on ? ' split-chip-on' : ''}`}
             aria-haspopup="dialog"
-            title={activeSet === null ? undefined : `${routing.text}, набор «${activeSet}»`}
-            aria-label={activeSet === null ? undefined : `${routing.text}, набор «${activeSet}»`}
+            title={showSet && chipNameCut ? `Набор «${activeSet ?? ''}»` : undefined}
+            aria-label={showSet ? `Набор «${activeSet ?? ''}»` : undefined}
             onClick={openSplit}
           >
             <Icon name="shield" size={16} />
-            <span className="split-chip-text">{routing.text}</span>
-            {activeSet !== null && (
-              <>
-                <span className="split-chip-divider" aria-hidden="true" />
-                <span className="split-chip-set">
-                  <span className="split-chip-set-label">Набор:</span>
-                  <span className="split-chip-name">{activeSet}</span>
+            {showSet ? (
+              <span className="split-chip-set">
+                <span className="split-chip-set-label">Набор:</span>
+                <span className="split-chip-name" ref={chipName}>
+                  {activeSet}
                 </span>
-              </>
+              </span>
+            ) : (
+              <span className="split-chip-text">{routing.text}</span>
             )}
           </button>
         ) : undefined
