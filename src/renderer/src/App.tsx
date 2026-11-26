@@ -481,7 +481,7 @@ export default function App(): React.JSX.Element {
 
   const routing = routingSummary(ui.routing, routingOptions?.caps)
   /** The chip names its set while that set's rules are the ones in force — and says what the rules do otherwise. */
-  const showSet = activeSet !== null && activeSet !== '' && routing.on
+  const showSet = activeSet !== null && activeSet !== ''
   const openSplit = (): void => {
     splitAtOpen.current = routingKey(ui.routing)
     setSplitConfig(false)
