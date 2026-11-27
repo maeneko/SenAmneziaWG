@@ -55,6 +55,7 @@ import {
   waitForExit,
   waitPidOf
 } from './setup/mode'
+import { SETUP_LOG, setupLog } from './setup/diag'
 import { writeMarker } from './update/handoff'
 
 // design.md: surface (light) / surface (dark) — avoids a white flash before the renderer paints.
@@ -113,6 +114,10 @@ const ui = (): WebContents | undefined => (appView ?? window)?.webContents
 /** `--maintenance` (Linux): the installed application opens as the installer's «уже установлен» screen. */
 const maintenanceMode = isMaintenanceMode(process.argv, process.platform, app.isPackaged)
 const setupMode = isSetupMode(process.argv, process.env) || maintenanceMode
+setupLog(
+  `boot v${app.getVersion()} setup=${setupMode} maintenance=${maintenanceMode} packaged=${app.isPackaged} ` +
+    `installer=${installerFileOf() ?? '—'} argv=${process.argv.slice(1).join(' ') || '—'} log=${SETUP_LOG}`
+)
 
 // Windows locks a folder while any process has it as its current directory — and an update started by an
 // older version hands this setup the installed folder as its cwd. Step out before staging or swapping, or
@@ -917,7 +922,9 @@ const primary = waitForExit(setupMode ? waitPidOf(process.argv) : null).then(asy
   // A setup the person started by hand while this application runs: the taken lock is not a dead end, the
   // payload tells the running application which installer it is and it runs it as the seamless update.
   const handoff = setupMode && !seamlessOf(process.argv) ? { [SETUP_HANDOFF_KEY]: installerFileOf() } : undefined
+  setupLog(`lock: requesting handoff=${JSON.stringify(handoff ?? null)}`)
   let got = app.requestSingleInstanceLock(handoff)
+  setupLog(`lock: got=${got}${got ? '' : ' → quitting'}${maintenanceMode ? ' (maintenance retries)' : ''}`)
   // `--maintenance` over a running application: that one is asked to close (second-instance below) and given
   // a few seconds to let go of the lock — removing it under itself would only start its service again.
   for (let i = 0; !got && maintenanceMode && i < 25; i++) {
@@ -928,6 +935,7 @@ const primary = waitForExit(setupMode ? waitPidOf(process.argv) : null).then(asy
   return got
 })
 app.on('second-instance', (_e, argv, _cwd, data) => {
+  setupLog(`second-instance: argv=${argv.slice(1).join(' ') || '—'} data=${JSON.stringify(data ?? null)}`)
   if (!setupMode && argv.includes(MAINTENANCE_FLAG)) {
     app.releaseSingleInstanceLock()
     app.quit()
@@ -949,14 +957,17 @@ app.on('second-instance', (_e, argv, _cwd, data) => {
 async function startSeamlessFromInstaller(file: string): Promise<void> {
   // One installer at a time: a second double-click while the first stages would put two swaps side by side.
   if (!installFromInstaller || installFromFile) {
+    setupLog(`handoff: skipped (bridge=${Boolean(installFromInstaller)} busy=${installFromFile ?? '—'})`)
     showWindow()
     return
   }
+  setupLog(`handoff: starting seamless update from ${file}`)
   installFromFile = file
   logger.info(`Установщик запущен поверх работающего приложения — обновляюсь без перезапуска вручную: ${file}`)
   try {
     await installFromInstaller(file)
   } catch (err) {
+    setupLog(`handoff: failed — ${err instanceof Error ? `${err.message}\n${err.stack ?? ''}` : String(err)}`)
     logger.error(failureLine(err))
     showWindow()
   } finally {

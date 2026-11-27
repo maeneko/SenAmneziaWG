@@ -6,6 +6,7 @@ import { app, net } from 'electron'
 import { AppError } from '../appError'
 import { hasCommand, packageHint } from '../linuxPackages'
 import { updateFromAppArgs, type WindowBounds } from '../setup/mode'
+import { setupLog } from '../setup/diag'
 import { waitForMarker } from './handoff'
 import { IPC, type UpdateState } from '../../shared/types'
 import { bundleOf, installMacUpdate } from './mac'
@@ -100,8 +101,10 @@ export function startUpdater(host: {
     installFrom: async (file) => {
       // The installer the person launched, run as the seamless update a download starts: it stages beside the
       // installed copy, opens its window over this one once staged, and this process quits on that marker.
+      setupLog(`installFrom: platform=${process.platform} file=${file}`)
       if (process.platform === 'darwin') throw new AppError('UPD-17', undefined, 'на macOS установщика нет')
       const win = host.windowState()
+      setupLog(`installFrom: window=${JSON.stringify(win ?? null)}`)
       await restartInto(file, {
         bounds: win?.bounds ?? null,
         maximized: win?.maximized ?? false,
@@ -242,7 +245,9 @@ async function restartInto(
     await started
     child.unref()
 
+    setupLog(`restartInto: spawned ${run.exe} ${run.args.join(' ')}`)
     const said = await waitForMarker(handoff, { alive: () => !exited })
+    setupLog(`restartInto: marker=${said.kind}${said.kind === 'failed' ? ` (${said.message})` : ''} exited=${exited}`)
     if (said.kind === 'shown') {
       app.quit()
       return
