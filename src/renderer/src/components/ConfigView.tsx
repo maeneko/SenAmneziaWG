@@ -533,6 +533,27 @@ export function ConfigView({ initialMode = 'simple', onRouting, onModeChange }: 
     setSetsMore(el.scrollHeight - el.clientHeight - el.scrollTop > 1)
   }
 
+  // «Создать набор» stands in the list's column: the rows live inside the scroller's padding-inline and its
+  // scrollbar lane, so the lane's width is measured into `--sets-bar` and the button takes it as its own margin.
+  useLayoutEffect(() => {
+    const list = setList.current
+    const host = pane.current
+    if (!host) return
+    if (!list || list.clientHeight === 0) {
+      host.style.removeProperty('--sets-bar')
+      return
+    }
+    const measure = (): void => {
+      const lane = Math.max(0, list.offsetWidth - list.clientWidth)
+      host.style.setProperty('--sets-bar', `${lane}px`)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(list)
+    return () => observer.disconnect()
+  }, [loaded?.profiles, mode])
+
   // The sets' scroller follows the window too, and the set in force is brought into view when the list opens or
   // when another one is applied.
   const shownActive = useRef<string | null>(null)
