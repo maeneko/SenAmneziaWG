@@ -145,8 +145,26 @@ function ProfileSection({ login, keyless }: { login: string; keyless: boolean })
   const unpaid = p?.status === 'unpaid'
   const canPay = p !== undefined && p.monthly > 0 && p.status !== 'processing' && !unpaid
   const short = p !== undefined && p.monthly > p.balance && p.status !== 'processing' && !unpaid
-  // More devices only on a paid, running period: they are paid for the days left of it (MA7 setkeycount wants status 1).
-  const canAdd = p?.status === 'active' && !keyless
+  // Devices are changed in place, by the number: an account that has paid at least once (active, processing, overdue) may
+  // give devices back — MA7 takes them off this period, and the next month costs less. A first purchase is in the bot.
+  // Without an access token the pair stays, disabled: the account names the way to a new key instead (see labels).
+  const showDevices = p !== undefined && p.status !== 'unpaid' && !keyless
+  // One device is the floor: MA7 starts at one, and «−» under it would have nothing to take off.
+  const canFewer = showDevices && token && p !== undefined && p.keys > 1
+  // More devices are paid for the days left of the paid period, so only while it runs (MA7 setkeycount wants status 1
+  // and a period that has not ended). The button stays, disabled, and says why.
+  const periodRuns = p !== undefined && p.paidUntil !== null && p.paidUntil > now
+  const canMore = showDevices && token && periodRuns
+  const fewerLabel = token
+    ? p !== undefined && p.keys <= 1
+      ? 'Меньше одного устройства нельзя'
+      : 'Меньше устройств'
+    : 'Меньше устройств — нужен новый мастер-ключ из бота'
+  const moreLabel = !token
+    ? 'Больше устройств — нужен новый мастер-ключ из бота'
+    : periodRuns
+      ? 'Больше устройств'
+      : 'Больше устройств — только на активный период. Сначала продлите подписку'
   return (
     <>
       <section className="settings-group key-card" aria-labelledby={`profile-${login}`} aria-busy={loading || undefined}>
@@ -185,26 +203,27 @@ function ProfileSection({ login, keyless }: { login: string; keyless: boolean })
             <div>
               <dt>Устройств</dt>
               {/* «−» and «+» around the number they change, not in the row of buttons: those are about paying. The «+»
-                  glyph ends on the right edge the other values keep. */}
-              <dd className="fact-action">
-                {canAdd && (
+                  glyph ends on the right edge the other values keep. A disabled button takes no pointer events, so the
+                  reason for it lives on the cell: hovering the dimmed «+» still says why it is dimmed. */}
+              <dd className="fact-action" title={showDevices && token && !canMore && !periodRuns ? moreLabel : undefined}>
+                {showDevices && (
                   <IconButton
                     icon="minus"
                     tone="accent"
                     className="fact-add"
-                    label={token ? 'Меньше устройств' : 'Меньше устройств — нужен новый мастер-ключ из бота'}
-                    disabled={!token || p.keys <= 1}
+                    label={fewerLabel}
+                    disabled={!canFewer}
                     onClick={() => setChanging('fewer')}
                   />
                 )}
                 {p.keys}
-                {canAdd && (
+                {showDevices && (
                   <IconButton
                     icon="plus"
                     tone="accent"
                     className="fact-add"
-                    label={token ? 'Больше устройств' : 'Больше устройств — нужен новый мастер-ключ из бота'}
-                    disabled={!token}
+                    label={moreLabel}
+                    disabled={!canMore}
                     onClick={() => setChanging('more')}
                   />
                 )}
