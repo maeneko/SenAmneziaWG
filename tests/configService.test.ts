@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -400,6 +400,60 @@ describe('configProfileSet', () => {
     const later = new ConfigService({ dir: env.userData, load: loadSettings, write: writeSettingsFile, now: () => NOW + 1000 })
     expect(later.configProfileSet('Игра', 'Игра', JSON.stringify(NEXT))).toEqual({ ok: true })
     expect(later.configState().profiles[0].savedAt).toBe(NOW + 1000)
+  })
+})
+
+describe('configProfileClear', () => {
+  it('takes the set off active, leaving the live rules and the sets themselves as they were', () => {
+    const config = service()
+    config.saveConfigProfile('Игра')
+    const edited: RoutingSettings = { ...ROUTING, name: 'Изменено' }
+    config.applyConfigJson(JSON.stringify(edited))
+    config.saveConfigProfile('Работа')
+    expect(config.configState().active).toBe('Работа')
+    const profilesBefore = config.configState().profiles
+    const liveBefore = readFileSync(settingsPath(), 'utf8')
+
+    expect(config.configProfileClear()).toEqual({ ok: true })
+
+    const state = config.configState()
+    expect(state.active).toBeNull()
+    // The rules did not change: only the pointer did.
+    expect(state.json).toBe(JSON.stringify(edited, null, 2))
+    expect(readFileSync(settingsPath(), 'utf8')).toBe(liveBefore)
+    // The sets are all there, savedAt included.
+    expect(state.profiles).toEqual(profilesBefore)
+    expect(state.profiles.map((p) => p.name)).toEqual(['Игра', 'Работа'])
+    expect(profileFile().items.map((item) => item.name)).toEqual(['Игра', 'Работа'])
+  })
+
+  it('answers ok when nothing is active, and writes nothing on a repeated call', () => {
+    const config = service()
+    // No sets at all: nothing to write.
+    expect(config.configProfileClear()).toEqual({ ok: true })
+
+    config.saveConfigProfile('Игра')
+    expect(config.configProfileClear()).toEqual({ ok: true })
+    const file = profilesPath(env.userData)
+    const text = readFileSync(file, 'utf8')
+    const stamp = statSync(file).mtimeMs
+
+    expect(config.configProfileClear()).toEqual({ ok: true })
+
+    expect(readFileSync(file, 'utf8')).toBe(text)
+    expect(statSync(file).mtimeMs).toBe(stamp)
+    expect(config.configState()).toMatchObject({ active: null })
+    expect(config.configState().profiles.map((p) => p.name)).toEqual(['Игра'])
+  })
+
+  it('lets a set become active again after the default is chosen', () => {
+    const config = service()
+    config.saveConfigProfile('Игра')
+    expect(config.configProfileClear()).toEqual({ ok: true })
+    expect(config.configState().active).toBeNull()
+
+    expect(config.applyConfigProfile('Игра')).toEqual({ ok: true })
+    expect(config.configState().active).toBe('Игра')
   })
 })
 

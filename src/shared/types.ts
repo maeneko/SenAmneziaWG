@@ -440,6 +440,8 @@ export interface AwgApi {
   renameConfigProfile(from: string, to: string): Promise<ConfigResult>
   /** Removes a set; the routing in use stays as it is. */
   deleteConfigProfile(name: string): Promise<ConfigResult>
+  /** «По умолчанию»: the set stops being named, the rules in force stay exactly as they are. */
+  configProfileClear(): Promise<ConfigResult>
   onState(cb: (state: AppState) => void): () => void
   getLogs(): Promise<LogEntry[]>
   clearLogs(): Promise<void>
@@ -711,6 +713,7 @@ export const IPC = {
   configProfileSet: 'config:profile-set',
   renameConfigProfile: 'config:profile-rename',
   deleteConfigProfile: 'config:profile-delete',
+  configProfileClear: 'config:profile-clear',
   stateEvent: 'state:event',
   getLogs: 'logs:get',
   clearLogs: 'logs:clear',

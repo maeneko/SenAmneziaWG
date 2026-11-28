@@ -106,6 +106,7 @@ const api: AwgApi = {
   configProfileSet: (from, to, json) => ipcRenderer.invoke(IPC.configProfileSet, from, to, json),
   renameConfigProfile: (from, to) => ipcRenderer.invoke(IPC.renameConfigProfile, from, to),
   deleteConfigProfile: (name) => ipcRenderer.invoke(IPC.deleteConfigProfile, name),
+  configProfileClear: () => ipcRenderer.invoke(IPC.configProfileClear),
   getLogs: () => ipcRenderer.invoke(IPC.getLogs),
   clearLogs: () => ipcRenderer.invoke(IPC.clearLogs),
   copyLogs: (source) => ipcRenderer.invoke(IPC.copyLogs, source),

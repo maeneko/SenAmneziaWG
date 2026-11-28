@@ -845,6 +845,7 @@ function registerIpc(): void {
   handle(IPC.configLoadFile, () => config.configLoadFile())
   handle(IPC.saveConfigProfile, (_e, name: unknown) => config.saveConfigProfile(typeof name === 'string' ? name : ''))
   handle(IPC.applyConfigProfile, (_e, name: unknown) => config.applyConfigProfile(typeof name === 'string' ? name : ''))
+  handle(IPC.configProfileClear, () => config.configProfileClear())
   handle(IPC.configProfileSet, (_e, from: unknown, to: unknown, json: unknown) =>
     config.configProfileSet(
       typeof from === 'string' ? from : '',

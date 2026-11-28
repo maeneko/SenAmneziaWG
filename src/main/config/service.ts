@@ -224,6 +224,22 @@ export class ConfigService {
   }
 
   /**
+   * «По умолчанию»: the routing in force is no longer attributed to a set. Only the pointer moves: the live
+   * `settings.routing` and the sets themselves stay exactly as they were, and nothing is written when no set
+   * was active in the first place.
+   */
+  configProfileClear(): ConfigResult {
+    const profiles = this.profiles()
+    if (profiles.active === null) return { ok: true }
+    try {
+      writeProfiles(this.deps.dir, { ...profiles, active: null })
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: `Не удалось отменить выбор набора: ${sentence(err)}` }
+    }
+  }
+
+  /**
    * «Применить» from a set's rules editor: the text replaces the set's rules, the set may be renamed in the same
    * step, and the routing in force becomes exactly it. The live settings are written first, through the same
    * validate, backup and write path as «Применить» on the text; the set is rewritten only after that succeeds.

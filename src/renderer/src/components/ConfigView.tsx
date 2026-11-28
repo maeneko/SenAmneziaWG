@@ -9,7 +9,7 @@ import {
   type ConfigResult,
   type ConfigState
 } from '@shared/configBundle'
-import { SIMPLE_KINDS, parseRoutingLine, parseSites, sanitizeRouting } from '@shared/routingRules'
+import { SIMPLE_KINDS, parseRoutingLine, parseSites, routingSummary, sanitizeRouting } from '@shared/routingRules'
 import { errorText } from '../lib/errors'
 import { formatDate } from '../lib/format'
 import { CopyButton } from './CopyButton'
@@ -53,7 +53,7 @@ interface Note {
 }
 
 /** The request in flight; one at a time, and every button waits for it. */
-type Busy = 'apply' | 'export' | 'import' | 'load' | 'save' | 'apply-set' | 'save-set' | 'delete'
+type Busy = 'apply' | 'export' | 'import' | 'load' | 'save' | 'apply-set' | 'save-set' | 'clear-set' | 'delete'
 
 /** The two tabs: the saved sets, or the rules' own text. */
 export type ConfigViewMode = 'simple' | 'advanced'
@@ -1154,6 +1154,22 @@ export function ConfigView({ initialMode = 'simple', onRouting, onModeChange }: 
     caret.current = Math.max(lineStart, start - 2)
   }
 
+  /** «По умолчанию»'s own line: what the rules in force hold — the same words the main screen's chip uses. */
+  const defaultSummary = useMemo(() => {
+    if (!loaded) return ''
+    const routing = readRouting(loaded.json)
+    if (!routing) return 'Правила из файла не читаются'
+    const clean = sanitizeRouting(routing)
+    return clean ? routingSummary(clean).text : 'Правила из файла не читаются'
+  }, [loaded])
+
+  /** «По умолчанию»: the rules stay exactly as they are, only their source changes — no set behind them. */
+  const clearSet = (): void => {
+    void send('clear-set', () => window.awg.configProfileClear(), async () => {
+      await readState(true)
+    }, (p) => setSimpleProblem(p.text))
+  }
+
   const profiles = loaded?.profiles ?? []
   const position = problem ? positionOf(problem) : ''
   const labelFor = (name: string): string => `набор «${name}»`
@@ -1239,55 +1255,72 @@ export function ConfigView({ initialMode = 'simple', onRouting, onModeChange }: 
 
         <h3 className="config-section-title config-sets-title">Наборы</h3>
 
-        {profiles.length === 0 ? (
-          <p className="config-empty">Наборов пока нет — создайте первый из текущих правил.</p>
-        ) : (
-          <div className="config-sets">
-            {/* Three rows stand in the pane and the rest scroll inside it; the save action stays under the list. */}
-            <ul className="config-set-list" ref={setList} tabIndex={0} aria-label="Наборы" onScroll={measureSets}>
-              {profiles.map((profile) => {
-                const active = loaded?.active === profile.name
-                return (
-                  <li key={profile.name} className={`config-set${active ? ' config-set-active' : ''}`}>
-                    {/* The row itself puts the set in force: no button of its own, as a settings row. */}
-                    <button
-                      type="button"
-                      className="config-set-main"
-                      disabled={busyAny || active}
-                      onClick={() => requestSet(profile.name)}
-                    >
-                      <span className="config-set-line">
-                        <span className="config-set-name">{profile.name}</span>
-                        {active && (
-                          <span className="config-set-tag">
-                            активен
-                          </span>
-                        )}
-                      </span>
-                      <span className="config-set-meta">сохранён {formatDate(profile.savedAt)}</span>
-                    </button>
-                    <span className="config-set-actions">
-                      {/* The pencil is the set's editor: its name and its rules, the way «Правила» opens them. */}
-                      <IconButton
-                        icon="edit"
-                        label={`Изменить набор «${profile.name}»`}
-                        disabled={busyAny}
-                        onClick={() => openSet(profile)}
-                      />
-                      <IconButton
-                        icon="trash"
-                        tone="danger"
-                        label={`Удалить ${labelFor(profile.name)}`}
-                        disabled={busyAny}
-                        onClick={() => setDeleting({ name: profile.name, error: null })}
-                      />
+        <div className="config-sets">
+          {/* Three rows stand in the pane and the rest scroll inside it; the save action stays under the list. */}
+          <ul className="config-set-list" ref={setList} tabIndex={0} aria-label="Наборы" onScroll={measureSets}>
+            {/* «По умолчанию»: the rules in force, attributed to no set — always the first row, whatever the
+                sets are. No pencil and no bin: there is nothing to rename and nothing to delete. */}
+            <li className={`config-set${loaded?.active === null ? ' config-set-active' : ''}`}>
+              <button
+                type="button"
+                className="config-set-main"
+                disabled={busyAny || loaded?.active === null}
+                onClick={clearSet}
+              >
+                <span className="config-set-line">
+                  <span className="config-set-name">По умолчанию</span>
+                  {loaded?.active === null && <span className="config-set-tag">активен</span>}
+                </span>
+                <span className="config-set-meta">{defaultSummary}</span>
+              </button>
+              <span className="config-set-actions" aria-hidden="true" />
+            </li>
+            {profiles.map((profile) => {
+              const active = loaded?.active === profile.name
+              return (
+                <li key={profile.name} className={`config-set${active ? ' config-set-active' : ''}`}>
+                  {/* The row itself puts the set in force: no button of its own, as a settings row. */}
+                  <button
+                    type="button"
+                    className="config-set-main"
+                    disabled={busyAny || active}
+                    onClick={() => requestSet(profile.name)}
+                  >
+                    <span className="config-set-line">
+                      <span className="config-set-name">{profile.name}</span>
+                      {active && (
+                        <span className="config-set-tag">
+                          активен
+                        </span>
+                      )}
                     </span>
-                  </li>
-                )
-              })}
-            </ul>
-            <span className={`config-sets-more${setsMore ? ' config-sets-more-on' : ''}`} aria-hidden="true" />
-          </div>
+                    <span className="config-set-meta">сохранён {formatDate(profile.savedAt)}</span>
+                  </button>
+                  <span className="config-set-actions">
+                    {/* The pencil is the set's editor: its name and its rules, the way «Правила» opens them. */}
+                    <IconButton
+                      icon="edit"
+                      label={`Изменить набор «${profile.name}»`}
+                      disabled={busyAny}
+                      onClick={() => openSet(profile)}
+                    />
+                    <IconButton
+                      icon="trash"
+                      tone="danger"
+                      label={`Удалить ${labelFor(profile.name)}`}
+                      disabled={busyAny}
+                      onClick={() => setDeleting({ name: profile.name, error: null })}
+                    />
+                  </span>
+                </li>
+              )
+            })}
+          </ul>
+          <span className={`config-sets-more${setsMore ? ' config-sets-more-on' : ''}`} aria-hidden="true" />
+        </div>
+
+        {profiles.length === 0 && (
+          <p className="config-empty">Сохранённых наборов пока нет — создайте первый из текущих правил.</p>
         )}
 
         {/* One action for the whole card, with or without sets: as wide as the card and a little taller. Its tone

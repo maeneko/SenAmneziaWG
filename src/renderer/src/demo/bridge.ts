@@ -400,6 +400,12 @@ const api: AwgApi = {
     configActive = set.name
     return { ok: true }
   },
+  // «По умолчанию»: the rules stay as they are, only the set behind them goes — the pointer moves, nothing else.
+  configProfileClear: async () => {
+    await wait(250)
+    configActive = null
+    return { ok: true }
+  },
   // «Сохранить» in a set's editor: the rules replace the set's own, the name may change with them, and the set
   // becomes the one in force. The refusals are the main process's, word for word.
   configProfileSet: async (from, to, json) => {

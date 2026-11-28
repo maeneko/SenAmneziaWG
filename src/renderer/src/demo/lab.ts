@@ -1226,6 +1226,13 @@ const api: AwgApi = {
     tellLab()
     return { ok: true }
   },
+  // «По умолчанию»: the rules stay as they are, only the set behind them goes — the pointer moves, nothing else.
+  configProfileClear: async () => {
+    await wait(250)
+    configActive = null
+    tellLab()
+    return { ok: true }
+  },
   // «Сохранить» in a set's editor: the set's rules are replaced, the name may change with them, and the set becomes
   // the one in force. A broken text is named by line and column, as the main process names it.
   configProfileSet: async (from, to, json) => {
