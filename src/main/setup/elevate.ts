@@ -52,6 +52,9 @@ export const ELEVATION_FAILED_MARK = 'SENAWG-ELEVATION-FAILED'
 export function elevationScript(exe: string, args: readonly string[], words?: string): string {
   const argumentList = args.map(quoteWinArg).join(' ')
   return [
+    // A redirected stderr is written in the console's code page, which on a Russian Windows is not UTF-8:
+    // without this the words reach us as «?», while the log is the only place they are read from.
+    '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
     "$ErrorActionPreference = 'Stop'",
     'try {',
     `  $p = Start-Process -FilePath ${psQuote(exe)} -ArgumentList ${psQuote(argumentList)} -Verb RunAs -PassThru -Wait -WindowStyle Hidden`,
@@ -147,6 +150,48 @@ function readWords(path: string): string | undefined {
   }
 }
 
+/** Letters, digits and punctuation in either alphabet: what a sentence is made of, mojibake is not. */
+const PLAUSIBLE = /[\p{Script=Cyrillic}\p{Script=Latin}\p{Nd}\s.,:;!?()[\]{}<>«»"'/\\|@#$%^&*+=~`_-]/u
+
+function plausibleShare(text: string): number {
+  const chars = [...text]
+  if (!chars.length) return 0
+  return chars.filter((ch) => PLAUSIBLE.test(ch)).length / chars.length
+}
+
+/** Decodes a single-byte code page through ICU; a build without it simply offers no candidate. */
+function tryDecode(bytes: Buffer, label: string): string | null {
+  try {
+    return new TextDecoder(label).decode(bytes)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * PowerShell's stderr as text. The script asks for UTF-8, but a build that ignored it still writes in the
+ * console's own code page — CP866 on a Russian Windows, CP1251 behind `chcp 1251` — and reading those bytes as
+ * UTF-8 turned every word into «?». So: UTF-8 when it decodes cleanly, otherwise the code pages a Russian
+ * console uses, and the one that reads as a sentence wins (CP866 when both do — it is the default).
+ */
+export function decodeStderr(bytes: Buffer): string {
+  if (!bytes.length) return ''
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) return bytes.subarray(2).toString('utf16le')
+  const utf8 = (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? bytes.subarray(3) : bytes).toString('utf8')
+  if (!utf8.includes('\uFFFD')) return utf8
+  const candidates = [tryDecode(bytes, 'ibm866'), tryDecode(bytes, 'windows-1251')].filter((t): t is string => t !== null)
+  let best = candidates[0] ?? utf8
+  let bestScore = plausibleShare(best)
+  for (const candidate of candidates.slice(1)) {
+    const score = plausibleShare(candidate)
+    if (score > bestScore) {
+      best = candidate
+      bestScore = score
+    }
+  }
+  return best
+}
+
 /** Runs exe with administrator rights; resolves with its exit code once it has finished. */
 export function runElevated(exe: string, args: readonly string[]): Promise<ElevatedResult> {
   const words = join(tmpdir(), `senawg-elevation-${randomBytes(6).toString('hex')}.txt`)
@@ -155,13 +200,14 @@ export function runElevated(exe: string, args: readonly string[]): Promise<Eleva
     execFile(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
-      { windowsHide: true },
-      (err, _stdout, stderr) => {
+      { windowsHide: true, encoding: 'buffer' },
+      (err, _stdout, stderr: Buffer) => {
         const said = readWords(words)
         rmSync(words, { force: true })
+        const text = decodeStderr(stderr).trim()
         if (!err) return resolve({ code: 0, stderr: '', words: said })
         const code = typeof err.code === 'number' ? err.code : 1
-        resolve({ code, stderr: stderr.trim(), words: said })
+        resolve({ code, stderr: text, words: said })
       }
     )
   })

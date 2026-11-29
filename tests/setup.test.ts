@@ -3,7 +3,7 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ERROR_CANCELLED, ELEVATION_FAILED_MARK, ELEVATION_REFUSED_MESSAGE, elevationScript, plainPowerShellText, quoteWinArg, readElevationFailure } from '../src/main/setup/elevate'
+import { decodeStderr, ERROR_CANCELLED, ELEVATION_FAILED_MARK, ELEVATION_REFUSED_MESSAGE, elevationScript, plainPowerShellText, quoteWinArg, readElevationFailure } from '../src/main/setup/elevate'
 import {
   defaultInstallDir,
   exitWaitMs,
@@ -178,6 +178,42 @@ describe('elevationScript', () => {
 /** What PowerShell leaves on stderr when its error stream is not a console: progress records, then the error. */
 const CLIXML_REFUSED = `#< CLIXML
 <Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><Obj S="progress" RefId="0"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T><TN>1</TN><MS><I32 N="SourceId">1</I32><PR N="Record"><AV>Подготовка модулей к запуску.</AV><AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD>Завершено</SD></PR></MS></Obj><Obj S="progress" RefId="1"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T><TN>1</TN><MS><I32 N="SourceId">1</I32><PR N="Record"><AV>Подготовка к запуску процесса.</AV><AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD>Завершено</SD></PR></MS></Obj><S S="Error">Start-Process : This command cannot be run due to the error: The operation was canceled by the user._x000D__x000A_At line:4 char:8_x000D__x000A_+   $p = Start-Process -FilePath &apos;F:\\SenAWG-0.9.3-setup.exe&apos; -Verb RunAs_x000D__x000A_+ CategoryInfo          : InvalidOperation: (:) [Start-Process], InvalidOperationException_x000D__x000A_+ FullyQualifiedErrorId : InvalidOperationException,Microsoft.PowerShell.Commands.StartProcessCommand_x000D__x000A_ </S></Objs>`
+
+/** CP866 is what a Russian console writes by default; TextDecoder can read it but not write it. */
+const CP866_BYTE: Record<string, number> = (() => {
+  const map: Record<string, number> = {}
+  for (let b = 0x80; b <= 0xff; b++) {
+    const ch = new TextDecoder('ibm866').decode(Buffer.from([b]))
+    if (ch.length === 1) map[ch] = b
+  }
+  return map
+})()
+const cp866 = (text: string): Buffer =>
+  Buffer.from([...text].map((ch) => CP866_BYTE[ch] ?? ch.charCodeAt(0)))
+
+describe('stderr, which does not always arrive in UTF-8', () => {
+  const said = 'Операция была отменена пользователем.'
+
+  it('reads the console code page back as a sentence, not as «?»', () => {
+    expect(decodeStderr(cp866(said))).toBe(said)
+  })
+
+  it('keeps UTF-8 when it decodes cleanly, byte-order mark and all', () => {
+    expect(decodeStderr(Buffer.from(said, 'utf8'))).toBe(said)
+    expect(decodeStderr(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(said, 'utf8')]))).toBe(said)
+  })
+
+  it('reads UTF-16 with a byte-order mark, and nothing at all as nothing', () => {
+    expect(decodeStderr(Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(said, 'utf16le')]))).toBe(said)
+    expect(decodeStderr(Buffer.alloc(0))).toBe('')
+  })
+
+  it('sets the console to UTF-8 before anything can be written', () => {
+    const script = elevationScript('C:\\SenAWG\\awg-helper.exe', ['setup'])
+    expect(script).toContain('[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)')
+    expect(script.indexOf('[Console]::OutputEncoding')).toBeLessThan(script.indexOf('Start-Process'))
+  })
+})
 
 describe('the elevated step that never started', () => {
   it('reads the words out of the error record instead of the document around them', () => {
