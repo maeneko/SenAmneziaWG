@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { readFile } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { BETA_NOTICE } from '../shared/notices'
 import { IPC, REPORT_MESSAGE_MAX, type ReportOptions, type ReportPreview, type AboutInfo, type AppNotice, type ImportResult, type KeyDevices, type LogSource, type PreviewResult, type RevealView, type SetupInfo, type UpdateState } from '../shared/types'
@@ -61,6 +61,7 @@ import {
   type SeamlessArgs
 } from './setup/mode'
 import { SETUP_LOG, setupLog } from './setup/diag'
+import { sweepHandoffDirs } from './update/tmp'
 import { writeMarker } from './update/handoff'
 
 // design.md: surface (light) / surface (dark) — avoids a white flash before the renderer paints.
@@ -179,7 +180,7 @@ const PRELOAD = (): string => join(__dirname, '../preload/index.js')
 function createWindow(
   setup?: SetupInfo,
   bounds?: Electron.Rectangle,
-  opts: { hidden?: boolean; query?: Record<string, string> } = {}
+  opts: { hidden?: boolean; query?: Record<string, string>; isolated?: boolean } = {}
 ): void {
   const win = new BrowserWindow({
     // Phone-sized by default: the single-column layout (design.md Part III §1); it can still be widened.
@@ -199,6 +200,10 @@ function createWindow(
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // A window of its own gets storage of its own: the seamless setup opens one while the application it
+      // replaces still holds the profile, and Chromium gives such a latecomer an empty storage — which is
+      // exactly how an updated application once came up without its wallpaper.
+      ...(opts.isolated ? { partition: 'persist:senawg-setup' } : {}),
       // The setup bridge is for this window alone: the preload exposes it only when it finds this argument.
       additionalArguments: setup ? [`--awg-setup=${Buffer.from(JSON.stringify(setup)).toString('base64')}`] : []
     }
@@ -319,6 +324,9 @@ async function relaunchInstalled(info: SetupInfo, seamless: SeamlessArgs, reveal
     })
     child.unref()
     setupLog(`handoff: relaunching ${exe} ${args.join(' ')}`)
+    // The folder of markers has said its piece: both sides of the update are done with it, and leaving it
+    // behind puts one more `senawg-update-*` in the temp directory with every update.
+    void rm(seamless.handoff, { recursive: true, force: true }).catch(() => undefined)
     // The copy is up and waits for this pid: let it take the lock even if this quit takes its time.
     app.releaseSingleInstanceLock()
     app.quit()
@@ -1063,6 +1071,10 @@ async function reportEngine(): Promise<void> {
 
 /** The application proper: the tunnel manager behind the backend of this platform, and the IPC the page talks to. */
 function startApp(): void {
+  // Folders of past seamless updates: one per update, never read again once it is over.
+  void sweepHandoffDirs().then((gone) => {
+    if (gone.length) setupLog(`update: убрано старых каталогов переноса — ${gone.length}`)
+  })
   // «Репорт» says how loaded the processor was over the last half hour: that needs readings from before it.
   startCpuSampler()
   const resources = app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources')
@@ -1264,7 +1276,10 @@ app.whenReady().then(async () => {
           }
         : undefined
     })
-    createWindow(info, seamless?.bounds ?? undefined, { hidden: seamless !== null })
+    // In a seamless update this window is the installer's, never the application's: it shows the progress
+    // that is already running and goes with the files it replaced. Keeping its storage apart is what keeps
+    // the installed application's own storage (wallpaper, last screen, caches) out of its reach.
+    createWindow(info, seamless?.bounds ?? undefined, { hidden: seamless !== null, isolated: seamless !== null })
     return
   }
 
