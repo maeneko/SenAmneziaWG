@@ -22,6 +22,7 @@ import {
   SEAMLESS_EXIT_WAIT_MS,
   updateFromAppArgs,
   updatedOf,
+  versionFromInstaller,
   waitForExit,
   waitPidOf
 } from '../src/main/setup/mode'
@@ -132,6 +133,21 @@ describe('quoteWinArg', () => {
   it('escapes an embedded quote and the backslashes before it', () => {
     expect(quoteWinArg('a"b')).toBe('"a\\"b"')
     expect(quoteWinArg('a\\"b')).toBe('"a\\\\\\"b"')
+  })
+})
+
+/** The version a hand-started installer's name says, so the window can name it in the first second. */
+describe('versionFromInstaller', () => {
+  it('reads the version out of every name the update source hands out', () => {
+    expect(versionFromInstaller('C:\\Users\\RibM\\Downloads\\SenAWG-0.9.3-setup.exe')).toBe('0.9.3')
+    expect(versionFromInstaller('/home/ribm/SenAWG-0.9.10-linux-x64.run')).toBe('0.9.10')
+    expect(versionFromInstaller('/Volumes/NEW/SenAWG-1.0.0-arm64.dmg')).toBe('1.0.0')
+  })
+
+  it('says nothing when the name is not one of ours', () => {
+    expect(versionFromInstaller('setup.exe')).toBeNull()
+    expect(versionFromInstaller('SenAWG-0.9.3-setup (1).exe')).toBeNull()
+    expect(versionFromInstaller('')).toBeNull()
   })
 })
 

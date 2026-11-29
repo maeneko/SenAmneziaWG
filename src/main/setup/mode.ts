@@ -24,6 +24,17 @@ export function installerFileOf(env: NodeJS.ProcessEnv = process.env): string | 
 }
 
 /**
+ * The version an installer's file name carries — `SenAWG-0.9.3-setup.exe` and its Linux and macOS siblings,
+ * the same names the update source accepts. The person who opened it by hand is told on screen which version
+ * is arriving, and the name is the only thing that says it before the files are swapped.
+ */
+export function versionFromInstaller(file: string): string | null {
+  const name = file.split(/[\\/]/).pop() ?? ''
+  const m = /^SenAWG-([\w.-]+)-(?:setup\.exe|linux-x64\.run|arm64\.dmg)$/i.exec(name)
+  return m ? m[1] : null
+}
+
+/**
  * A setup started by hand while the application runs: the taken single-instance lock is not a dead end, the
  * installer names itself in this payload and the application runs it as the seamless update it would have
  * started itself (update/index.ts), staging beside the running copy and swapping once this process is gone.

@@ -42,7 +42,7 @@ export interface UpdaterDeps {
    * simulation returns. Only ever called from `ready`, with the file that download left.
    */
   install(version: string, file: string | undefined): Promise<void>
-  installFrom?(file: string): Promise<void>
+  installFrom?(file: string, version: string): Promise<void>
   log(level: 'info' | 'warn' | 'error', message: string): void
   now?(): number
 }
@@ -58,9 +58,10 @@ export interface Updater {
   /**
    * A setup the person started by hand while the application runs: it is run as the seamless update the
    * download would have started — staged beside the running copy, handed over, swapped. The file is the
-   * installer they launched (the `.exe` or the Linux `.run`), not a downloaded folder.
+   * installer they launched (the `.exe` or the Linux `.run`), not a downloaded folder; `version` is what its
+   * name says, so the window can announce it straight away.
    */
-  installFrom?(file: string): Promise<void>
+  installFrom?(file: string, version: string): Promise<void>
 }
 
 /**
@@ -191,12 +192,27 @@ export function createUpdater(deps: UpdaterDeps): Updater {
     },
 
     /**
-     * Started by a setup the person opened while this application runs. It is not a download of ours, so the
-     * card's state is left alone: the application either disappears into the installer's handoff or stays as
-     * it was, with the failure in the journal.
+     * Started by a setup the person opened while this application runs. Nothing of ours was downloaded, so
+     * there is nothing to come back to: the state says «installing» from this moment — the window has to show
+     * that the update began while the files are still being staged, or the first seconds look like nothing
+     * happened — and the application either disappears into the handoff or the failure is shown and logged.
      */
-    async installFrom(target: string) {
-      await deps.installFrom?.(target)
+    async installFrom(target: string, version: string) {
+      if (!deps.installFrom || state.kind === 'installing') return
+      set({ kind: 'installing', version })
+      deps.log('info', `Установка обновления ${version} — установщик запущен вручную`)
+      try {
+        await deps.installFrom(target, version)
+        set({ kind: 'idle', checkedAt: now() })
+      } catch (err) {
+        if (err instanceof InstallCancelled) {
+          deps.log('info', `Обновление ${version} не установлено: ${err.message}`)
+          return set({ kind: 'idle', checkedAt: now() })
+        }
+        const { line, ...end } = { ...failure(err, 'UPD-22'), installing: true }
+        deps.log('error', line)
+        set(end)
+      }
     }
   }
 }

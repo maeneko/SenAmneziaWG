@@ -59,6 +59,7 @@ import {
   MAINTENANCE_FLAG,
   SETUP_HANDOFF_KEY,
   updatedOf,
+  versionFromInstaller,
   waitForExit,
   waitPidOf,
   type SeamlessArgs
@@ -566,7 +567,7 @@ function registerIpc(): void {
     activeTunnelId: () => manager.snapshot().activeId
   })
   // A setup started by hand over this application (second-instance above) runs through the same path.
-  installFromInstaller = (file) => updater.installFrom?.(file) ?? Promise.resolve()
+  installFromInstaller = (file) => updater.installFrom?.(file, versionFromInstaller(file) ?? app.getVersion()) ?? Promise.resolve()
 
   handle(IPC.getState, () => manager.snapshot())
   handle(IPC.previewLink, (_e, link: string) => parse(link))
@@ -1049,6 +1050,9 @@ async function startSeamlessFromInstaller(file: string): Promise<void> {
   }
   setupLog(`handoff: starting seamless update from ${file}`)
   installFromFile = file
+  // The window comes up in the same second the installer is opened: staging the files takes seconds, and until
+  // now nothing on screen said the update had begun — a second double-click was the only visible answer.
+  showWindow()
   logger.info(`Установщик запущен поверх работающего приложения — обновляюсь без перезапуска вручную: ${file}`)
   try {
     await installFromInstaller(file)

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AppError } from '../src/main/appError'
 import type { UpdateState } from '../src/shared/types'
 import { createUpdater, InstallCancelled, noServer, simulated, type Found, type UpdateSource, type UpdaterDeps } from '../src/main/update/updater'
 
@@ -35,17 +36,39 @@ function updater(source: UpdateSource, extra: Partial<UpdaterDeps> = {}) {
 }
 
 describe('installFrom', () => {
-  it('runs the installer the person started, and leaves the card alone', async () => {
+  it('says the update began before the files are swapped, then runs the installer', async () => {
     const files: string[] = []
-    const { u, sent } = updater(server(), { installFrom: async (file) => void files.push(file) })
-    await u.installFrom?.('C:\\Downloads\\SenAWG-0.9.3-setup.exe')
+    let stateWhenRun: string | null = null
+    const { u, sent, logs } = updater(server(), {
+      installFrom: async (file) => {
+        files.push(file)
+        stateWhenRun = u.get().kind
+      }
+    })
+    await u.installFrom?.('C:\\Downloads\\SenAWG-0.9.3-setup.exe', '0.9.3')
     expect(files).toEqual(['C:\\Downloads\\SenAWG-0.9.3-setup.exe'])
-    expect(sent).toEqual([])
+    expect(sent.map((s) => s.kind)).toEqual(['installing', 'idle'])
+    expect(stateWhenRun).toBe('installing')
+    expect(logs).toContain('info: Установка обновления 0.9.3 — установщик запущен вручную')
+  })
+
+  it('shows a failed install, not just a journal line', async () => {
+    const { u, sent, logs } = updater(server(), {
+      installFrom: async () => {
+        throw new AppError('UPD-22', undefined, 'Установщик сообщил об ошибке')
+      }
+    })
+    await u.installFrom?.('C:\\Downloads\\SenAWG-0.9.3-setup.exe', '0.9.3')
+    const last = sent.at(-1)
+    expect(last?.kind).toBe('failed')
+    expect(last && 'installing' in last ? last.installing : undefined).toBe(true)
+    expect(logs.at(-1)).toMatch(/^error: /)
   })
 
   it('does nothing when the update machinery has no seam for it', async () => {
-    const { u } = updater(server())
-    await expect(u.installFrom?.('C:\\Downloads\\SenAWG-0.9.3-setup.exe')).resolves.toBeUndefined()
+    const { u, sent } = updater(server())
+    await expect(u.installFrom?.('C:\\Downloads\\SenAWG-0.9.3-setup.exe', '0.9.3')).resolves.toBeUndefined()
+    expect(sent).toEqual([])
   })
 })
 
