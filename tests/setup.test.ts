@@ -15,8 +15,10 @@ import {
   parseInstallJSONVersion,
   parseRegQuery,
   parseRegVersion,
+  relaunchArgs,
   seamlessOf,
   updateFromAppArgs,
+  updatedOf,
   waitForExit,
   waitPidOf
 } from '../src/main/setup/mode'
@@ -276,5 +278,49 @@ describe('update started from the application', () => {
     const started = Date.now()
     await waitForExit(process.pid, 150, 20)
     expect(Date.now() - started).toBeLessThan(1000)
+  })
+
+  it('is nothing to wait for in an ordinary start — the flag is only ever passed by us', async () => {
+    // What the installed copy looks like after the update, and every ordinary start: no --wait-pid=, no wait.
+    const started = Date.now()
+    await waitForExit(waitPidOf(['C:\\Program Files\\SenAWG\\SenAWG.exe', '--updated=0.9.3']))
+    expect(Date.now() - started).toBeLessThan(500)
+  })
+})
+
+describe('the installed copy a finished seamless update leaves behind', () => {
+  const seamless = {
+    handoff: '/tmp/senawg-update-x',
+    bounds: { x: 750, y: 126, width: 420, height: 780 },
+    reconnect: 'abc-1',
+    maximized: true
+  }
+
+  it('is started with the wait, the version, the window and the server', () => {
+    expect(relaunchArgs('0.9.3', seamless, 9248)).toEqual([
+      '--wait-pid=9248',
+      '--updated=0.9.3',
+      '--bounds=750,126,420,780',
+      '--reconnect=abc-1',
+      '--maximized'
+    ])
+  })
+
+  it('is read back the way the application reads it: the version, the place, the server', () => {
+    const argv = ['C:\\Program Files\\SenAWG\\SenAWG.exe', ...relaunchArgs('0.9.3', { ...seamless, maximized: false }, 9248)]
+    expect(updatedOf(argv)).toEqual({
+      version: '0.9.3',
+      bounds: { x: 750, y: 126, width: 420, height: 780 },
+      reconnect: 'abc-1',
+      maximized: false
+    })
+    // It waits for the setup process that started it, and is no installer itself.
+    expect(waitPidOf(argv)).toBe(9248)
+    expect(isSetupMode(argv, {})).toBe(false)
+    expect(seamlessOf(argv)).toBeNull()
+  })
+
+  it('leaves out what there was none of', () => {
+    expect(relaunchArgs('0.9.3', { handoff: '/h', bounds: null, reconnect: null }, 7)).toEqual(['--wait-pid=7', '--updated=0.9.3'])
   })
 })

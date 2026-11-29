@@ -100,7 +100,7 @@ export function startUpdater(host: {
     install,
     installFrom: async (file) => {
       // The installer the person launched, run as the seamless update a download starts: it stages beside the
-      // installed copy, opens its window over this one once staged, and this process quits on that marker.
+      // installed copy, says so, and this process quits on that marker — the installed copy opens in its place.
       setupLog(`installFrom: platform=${process.platform} file=${file}`)
       if (process.platform === 'darwin') throw new AppError('UPD-17', undefined, 'на macOS установщика нет')
       const win = host.windowState()
@@ -218,9 +218,9 @@ async function prepareInstaller(file: string): Promise<void> {
  * The downloaded file is the same self-extracting installer as on the site (a .exe on Windows, a .run
  * shell stub on Linux — server.ts picks the right one). Started with `--seamless` it does the slow part
  * while this application keeps running: unpacks, asks for the administrator's rights, copies the new
- * version beside the old one. Only when that is done does its window open over this one and this process
- * quit (handoff.ts), so the person sees a blink, not an installer. A prompt declined or a copy that
- * failed comes back here as a marker, and nothing has changed.
+ * version beside the old one. Only when that is done does it tell this process to quit (handoff.ts) and
+ * start the installed copy where this window stood, so the person sees a blink, not an installer. A prompt
+ * declined or a copy that failed comes back here as a marker, and nothing has changed.
  */
 async function restartInto(
   file: string,

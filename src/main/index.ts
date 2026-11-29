@@ -1,5 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, net, Notification, powerMonitor, shell, WebContentsView, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -42,18 +44,21 @@ import { startUpdater } from './update'
 import { registerSetupIpc } from './setup'
 import {
   defaultInstallDir,
+  installedAppEnv,
   isSetupMode,
   isMaintenanceMode,
   isUpdateFromApp,
   installerFileOf,
   readInstalledDir,
   readInstalledVersion,
+  relaunchArgs,
   seamlessOf,
   MAINTENANCE_FLAG,
   SETUP_HANDOFF_KEY,
   updatedOf,
   waitForExit,
-  waitPidOf
+  waitPidOf,
+  type SeamlessArgs
 } from './setup/mode'
 import { SETUP_LOG, setupLog } from './setup/diag'
 import { writeMarker } from './update/handoff'
@@ -204,7 +209,8 @@ function createWindow(
   // Again once it exists: on a display scaled differently from the main one, Windows sizes a window created
   // with bounds for the wrong scale, and the replacement comes up a few pixels off the one it replaces.
   if (bounds) win.setBounds(bounds)
-  // The seamless update's window stays hidden until the new version is staged (SeamlessHost.staged).
+  // The seamless update's window opens only once the new version is staged (see `staged` below): earlier it
+  // would only be the old screen again, and the installed copy takes its place right after.
   win.once('ready-to-show', () => {
     if (!opts.hidden) win.show()
   })
@@ -289,13 +295,52 @@ function tellApplication(dir: string, marker: 'shown' | 'cancelled' | 'failed', 
 }
 
 /**
+ * The seamless update's last step, taken in the setup process: hand over to the installed copy and go.
+ *
+ * This process is the installer unpacked into a temporary folder, and it opened a window while the
+ * application it replaced still held the Chromium profile. From that moment renderer storage loads empty
+ * here for good — the wallpaper (localStorage, «awg:wallpaper») and everything else kept there — and the
+ * window may stay blank for minutes. The installed copy is a process of its own, started once that profile
+ * is free, so it is what stays up. If it cannot be started at all, the application is laid over this
+ * window instead: no worse than an update seen through to the end.
+ */
+async function relaunchInstalled(info: SetupInfo, seamless: SeamlessArgs, reveal: () => void): Promise<void> {
+  const exe = join(info.defaultPath, process.platform === 'win32' ? 'SenAWG.exe' : 'senawg')
+  const args = relaunchArgs(app.getVersion(), seamless, process.pid)
+  try {
+    // staged() has just told the application to go; the profile, and the files just swapped in, are still
+    // held until it has.
+    await waitForExit(waitPidOf(process.argv), 15_000, 100)
+    if (!existsSync(exe)) throw new Error('нет такого файла')
+    const child = spawn(exe, args, { cwd: info.defaultPath, detached: true, stdio: 'ignore', env: installedAppEnv(process.env) })
+    await new Promise<void>((resolve, reject) => {
+      child.once('error', reject)
+      child.once('spawn', () => resolve())
+    })
+    child.unref()
+    setupLog(`handoff: relaunching ${exe} ${args.join(' ')}`)
+    // The copy is up and waits for this pid: let it take the lock even if this quit takes its time.
+    app.releaseSingleInstanceLock()
+    app.quit()
+  } catch (err) {
+    const text = err instanceof Error ? err.message : String(err)
+    setupLog(`handoff: relaunch failed — ${exe}: ${text}`)
+    logger.error(`Не удалось открыть установленную программу ${exe}: ${text}`)
+    reveal()
+    showApp()
+    resumeAfterUpdate(seamless.reconnect)
+  }
+}
+
+/**
  * The new version is on screen where the old one was: it says so (a note at the foot, the main screen
  * rising in) and connects again to the server that was connected, which the update had dropped.
  */
 function resumeAfterUpdate(reconnectId: string | null, version = app.getVersion()): void {
   logger.info(`Обновлено до ${version}`)
   // A frame or so after the view is laid over the window, so its entrance is painted where it can be seen.
-  // macOS has no setup screen, so no view: the application's page is the window's own.
+  // A process opened this way has no setup view — the application's page is the window's own: macOS has no
+  // installer, and on Windows and Linux the installed copy is what the setup process handed over to.
   const contents = (appView ?? window)?.webContents
   setTimeout(() => contents?.send(IPC.updated, version), 50)
   if (!reconnectId || !listTunnels().some((t) => t.id === reconnectId)) return
@@ -919,16 +964,21 @@ let installFromFile: string | null = null
 
 // Two windows would mean two UIs steering one tunnel. The update screen started by «Перезапустить и
 // обновить» comes up while that application is still closing, and must not take it for a second window.
-const primary = waitForExit(setupMode ? waitPidOf(process.argv) : null).then(async () => {
+// `--wait-pid=` is only ever passed by us — to the installer, and to the installed copy the seamless setup
+// hands over to — so it is honoured whoever asks: the lock belongs to the one the pid names until it has gone.
+const primary = waitForExit(waitPidOf(process.argv)).then(async () => {
   // A setup the person started by hand while this application runs: the taken lock is not a dead end, the
   // payload tells the running application which installer it is and it runs it as the seamless update.
   const handoff = setupMode && !seamlessOf(process.argv) ? { [SETUP_HANDOFF_KEY]: installerFileOf() } : undefined
+  const relaunched = updatedOf(process.argv) !== null
   setupLog(`lock: requesting handoff=${JSON.stringify(handoff ?? null)}`)
   let got = app.requestSingleInstanceLock(handoff)
-  setupLog(`lock: got=${got}${got ? '' : ' → quitting'}${maintenanceMode ? ' (maintenance retries)' : ''}`)
+  setupLog(`lock: got=${got}${got ? '' : ' → quitting'}${maintenanceMode || relaunched ? ' (retries)' : ''}`)
   // `--maintenance` over a running application: that one is asked to close (second-instance below) and given
-  // a few seconds to let go of the lock — removing it under itself would only start its service again.
-  for (let i = 0; !got && maintenanceMode && i < 25; i++) {
+  // a few seconds to let go of the lock — removing it under itself would only start its service again. The
+  // copy the seamless setup relaunched (`--updated=`) waits the same way: quitting here would be a window
+  // that never appears.
+  for (let i = 0; !got && (maintenanceMode || relaunched) && i < 25; i++) {
     await new Promise((resolve) => setTimeout(resolve, 200))
     got = app.requestSingleInstanceLock(handoff)
   }
@@ -1175,20 +1225,37 @@ app.whenReady().then(async () => {
       window: () => window,
       prepareApp: async () => {
         if (seamless && !(await primary)) return app.quit()
-        await prepareApp(info.returning === true, seamless !== null)
+        const preparing = prepareApp(info.returning === true, seamless !== null)
+        // The seamless update builds this application only to have something to fall back on: this process
+        // is about to quit and the installed copy is what shows. A page that never finished loading here —
+        // exactly what the profile shared with the application it replaced used to cost — must not keep the
+        // installed copy from opening, so it gets a moment and no more.
+        if (seamless) await Promise.race([preparing, new Promise((resolve) => setTimeout(resolve, 10_000))])
+        else await preparing
       },
       showApp: () => {
+        // The seamless update does not continue as the application here: it hands over to the installed
+        // copy and quits, so what stays up is a process whose profile was never held by another one.
+        if (seamless) {
+          void relaunchInstalled(info, seamless, reveal)
+          return
+        }
         showApp()
-        // Any update ends the same way on screen; only the seamless one can also connect again by itself.
-        if (info.mode === 'update') resumeAfterUpdate(seamless?.reconnect ?? null)
+        // Any update ends the same way on screen; the older, visible one carries nothing to connect again.
+        if (info.mode === 'update') resumeAfterUpdate(null)
       },
       seamless: seamless
         ? {
             waitPid: waitPidOf(process.argv) ?? 0,
+            // Shown before the application is told to go: swapping the files and starting the installed copy
+            // takes seconds, and an update that shows nothing meanwhile looks like a crash. The window goes
+            // with the files it replaced; the new one opens on the same place.
             staged: () => {
               reveal()
               tellApplication(seamless.handoff, 'shown')
             },
+            // Still shown for the password field: Linux with no polkit agent asks on this window, and the
+            // application keeps running until the work is staged (or is told it was called off).
             reveal,
             aborted: (why) => {
               tellApplication(seamless.handoff, why.kind, why.kind === 'failed' ? why.message : '')
@@ -1201,7 +1268,8 @@ app.whenReady().then(async () => {
     return
   }
 
-  // macOS, opened again by the update it just received (update/mac.ts): where the old window stood.
+  // macOS, or — on Windows and Linux — the installed copy the setup process handed over to: it was told
+  // where the old window stood, what to connect again, and which version it is meant to be.
   const updated = updatedOf(process.argv)
   startApp()
   appShown = true

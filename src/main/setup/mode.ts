@@ -147,8 +147,9 @@ export interface WindowBounds {
 
 /**
  * The seamless update («Перезапустить и обновить» without the gap): the application keeps running while the
- * installer prepares, hands its window over, and closes. The installer then continues where the application
- * stood — this is what it needs to know about the one it replaces.
+ * installer prepares its copy, closes as soon as the installer says it is staged, and is opened again from
+ * the installed folder once that installer has quit. The installer's own window is never shown; this is what
+ * it needs to know about the application it replaces.
  */
 export interface SeamlessArgs {
   /** A folder both sides watch for markers (src/main/update/handoff.ts). */
@@ -220,6 +221,16 @@ export function updatedOf(argv: readonly string[]): RelaunchArgs | null {
   const version = value(UPDATED)
   if (!version) return null
   return { version, bounds: parseBounds(value(BOUNDS)), reconnect: value(RECONNECT), maximized: argv.includes(MAXIMIZED) }
+}
+
+/**
+ * The installed copy a finished seamless update leaves the person with: started by the setup process once
+ * the application it replaced is gone, it waits for the setup itself to quit (`--wait-pid=`) and opens with
+ * the flags update/mac.ts already writes — where the window stood, the server to connect again, and the
+ * version it is meant to be, so `updatedOf()` in its start says «Обновлено до …».
+ */
+export function relaunchArgs(version: string, seamless: SeamlessArgs, pid: number): string[] {
+  return [`${WAIT_PID}${pid}`, ...updatedArgs({ version, bounds: seamless.bounds, reconnect: seamless.reconnect, maximized: seamless.maximized === true })]
 }
 
 export function isUpdateFromApp(argv: readonly string[]): boolean {

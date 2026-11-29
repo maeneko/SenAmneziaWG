@@ -35,14 +35,16 @@ export interface SetupHost {
 }
 
 /**
- * The seamless update's side of this window: it is not shown until the new version is staged beside the old
- * one, so a prompt that is declined, or a copy that fails, leaves the person where they were — in the
- * application — and no one ever saw an installer.
+ * The seamless update's side of this window: it is not shown at all, so a prompt that is declined, or a copy
+ * that fails, leaves the person where they were — in the application — and no one ever saw an installer.
  */
 export interface SeamlessHost {
   /** The application being replaced. The helper waits for it to exit before swapping folders. */
   waitPid: number
-  /** Staged: open the window over the application's and let it close. */
+  /**
+   * Staged: tell the application it may close. It does so within a moment, and the installed copy opens in
+   * its place once this process has quit — the window of this process is never shown.
+   */
   staged(): void
   /**
    * Linux, no polkit agent: the password is asked on this window, so it is shown over the application's
@@ -69,8 +71,9 @@ export function registerSetupIpc(host: SetupHost): void {
   }
   const send = (channel: string, payload: SetupProgress | SetupFailure): void => {
     if (channel === IPC.setupFailed && 'message' in payload) {
-      // A failure after the swap begins is seen in the window, which is by then over the application's:
-      // the way out is to open SenAWG again (the helper puts the old version back when it can).
+      // A failure after the swap begins is nobody's to watch: the seamless update shows no window, and the
+      // application it replaced is already gone. The way out is to open SenAWG again (the helper puts the
+      // old version back when it can), so the message says so.
       lastFailure = payload.message
       if (stagedSeen) payload = { ...payload, message: `${payload.message} Откройте SenAWG заново.` }
     }
