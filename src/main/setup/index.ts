@@ -219,8 +219,9 @@ async function installForReal(
 
   let code: number
   let stderr: string
+  let words: string | undefined
   try {
-    ;({ code, stderr } = await runElevated(helper, ['setup', '--app-from', from, '--app-to', path, '--progress', progressFile, ...extraArgs]))
+    ;({ code, stderr, words } = await runElevated(helper, ['setup', '--app-from', from, '--app-to', path, '--progress', progressFile, ...extraArgs]))
   } finally {
     clearInterval(timer)
   }
@@ -233,7 +234,7 @@ async function installForReal(
     // not for the screen: with the stream redirected it is a CLIXML document, and a declined consent prompt is
     // the usual reason the helper never started (its text is kept in the diagnostic log either way).
     if (!reportedFailure) {
-      const { message, raw } = readElevationFailure(code, stderr)
+      const { message, raw } = readElevationFailure(code, stderr, words)
       if (raw) setupLog(`install: elevated step failed (code ${code}) — ${raw.replace(/\s+/g, ' ').slice(0, 4000)}`)
       send(IPC.setupFailed, { step: 0, message })
     }

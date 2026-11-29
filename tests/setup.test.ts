@@ -192,6 +192,27 @@ describe('the elevated step that never started', () => {
     expect(readElevationFailure(1, 'Access is denied.\r\n').message).toBe('Access is denied.')
     expect(readElevationFailure(7, '').message).toBe('Установщик завершился с кодом 7.')
   })
+
+  it('reads the words from the file the script writes, where no console encoding can reach', () => {
+    const words = 'Start-Process : Не удалось выполнить операцию из-за следующей ошибки: Операция была отменена пользователем.'
+    // The stream itself arrives as mojibake in the console's code page; the file does not.
+    const garbled = '\uFFFD?\uFFFD\x27\uFFFD\uFFFD\uFFFD? \uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD'
+    expect(readElevationFailure(1, garbled, words).message).toBe(ELEVATION_REFUSED_MESSAGE)
+    expect(readElevationFailure(1, '', 'Доступ запрещён.').message).toBe('Доступ запрещён.')
+    expect(readElevationFailure(1, 'Access is denied.', '').message).toBe('Access is denied.')
+  })
+})
+
+describe('elevationScript and the words file', () => {
+  it('writes the failure text to a file in UTF-8 when given a path', () => {
+    const script = elevationScript('C:\\helper.exe', ['setup'], 'C:\\Temp\\senawg-elevation-1.txt')
+    expect(script).toContain("Out-File -FilePath 'C:\\Temp\\senawg-elevation-1.txt' -Encoding utf8")
+    expect(script.indexOf('Out-File')).toBeLessThan(script.indexOf(ELEVATION_FAILED_MARK))
+  })
+
+  it('leaves the script alone when there is no path', () => {
+    expect(elevationScript('C:\\helper.exe', ['setup'])).not.toContain('Out-File')
+  })
 })
 
 describe('parseProgressLine', () => {

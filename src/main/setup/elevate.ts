@@ -1,4 +1,8 @@
 import { execFile } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 /** ERROR_CANCELLED: the user pressed «Нет» in the UAC prompt. Not a failure — nothing was touched. */
 export const ERROR_CANCELLED = 1223
@@ -40,8 +44,11 @@ export const ELEVATION_FAILED_MARK = 'SENAWG-ELEVATION-FAILED'
  * -Verb RunAs is how an unelevated process asks for a consent prompt; -Wait is what lets us know when it
  * ended. Declining the prompt is reported as ERROR_CANCELLED where the exception says so, and otherwise as
  * 1 with its text on stderr, marked so the side that reads it knows the prompt was never answered.
+ *
+ * `words` names a file the failure text also goes to, in UTF-8: a redirected stderr arrives in the console's
+ * own code page and a Russian message comes back unreadable, while a file the script writes itself does not.
  */
-export function elevationScript(exe: string, args: readonly string[]): string {
+export function elevationScript(exe: string, args: readonly string[], words?: string): string {
   const argumentList = args.map(quoteWinArg).join(' ')
   return [
     "$ErrorActionPreference = 'Stop'",
@@ -50,6 +57,9 @@ export function elevationScript(exe: string, args: readonly string[]): string {
     '  exit $p.ExitCode',
     '} catch {',
     `  if ($_.Exception.NativeErrorCode -eq ${ERROR_CANCELLED}) { exit ${ERROR_CANCELLED} }`,
+    ...(words
+      ? [`  try { $_.Exception.Message | Out-File -FilePath ${psQuote(words)} -Encoding utf8 } catch { }`]
+      : []),
     `  [Console]::Error.WriteLine(${psQuote(`${ELEVATION_FAILED_MARK} `)} + $_.Exception.Message)`,
     '  exit 1',
     '}'
@@ -102,12 +112,15 @@ const ELEVATION_REFUSED =
 
 /**
  * The elevated step ended without the helper ever reporting a step of its own: `code` is what PowerShell
- * exited with, `stderr` what it left there. `message` is for the screen — the check's own words, or the human
- * one when the prompt was declined — and `raw` is for the diagnostic log, untouched.
+ * exited with, `stderr` what it left there, and `words` the same message read back from the file the script
+ * writes it to (the stream's code page may have mangled the Cyrillic, the file's UTF-8 cannot). `message` is
+ * for the screen — the check's own words, or the human one when the prompt was declined — and `raw` is for
+ * the diagnostic log, untouched.
  */
-export function readElevationFailure(code: number, stderr: string): { message: string; raw: string } {
+export function readElevationFailure(code: number, stderr: string, words?: string): { message: string; raw: string } {
   const raw = stderr.trim()
-  const text = plainPowerShellText(raw)
+  const said = (words ?? '').trim()
+  const text = said || plainPowerShellText(raw)
   if (code === ERROR_CANCELLED || ELEVATION_REFUSED.test(raw) || ELEVATION_REFUSED.test(text)) {
     return { message: ELEVATION_REFUSED_MESSAGE, raw }
   }
@@ -117,20 +130,34 @@ export function readElevationFailure(code: number, stderr: string): { message: s
 export interface ElevatedResult {
   code: number
   stderr: string
+  /** The failure text the script wrote to a file, in UTF-8 — unreadable stream or not, this one is not. */
+  words?: string
+}
+
+/** UTF-8 from `Out-File`, with the byte-order mark PowerShell 5 puts in front of it. */
+function readWords(path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf8').replace(/^\uFEFF/, '').trim() || undefined
+  } catch {
+    return undefined
+  }
 }
 
 /** Runs exe with administrator rights; resolves with its exit code once it has finished. */
 export function runElevated(exe: string, args: readonly string[]): Promise<ElevatedResult> {
-  const encoded = Buffer.from(elevationScript(exe, args), 'utf16le').toString('base64')
+  const words = join(tmpdir(), `senawg-elevation-${randomBytes(6).toString('hex')}.txt`)
+  const encoded = Buffer.from(elevationScript(exe, args, words), 'utf16le').toString('base64')
   return new Promise((resolve) => {
     execFile(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
       { windowsHide: true },
       (err, _stdout, stderr) => {
-        if (!err) return resolve({ code: 0, stderr: '' })
+        const said = readWords(words)
+        rmSync(words, { force: true })
+        if (!err) return resolve({ code: 0, stderr: '', words: said })
         const code = typeof err.code === 'number' ? err.code : 1
-        resolve({ code, stderr: stderr.trim() })
+        resolve({ code, stderr: stderr.trim(), words: said })
       }
     )
   })
