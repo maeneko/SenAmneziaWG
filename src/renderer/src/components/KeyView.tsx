@@ -106,36 +106,11 @@ function DeviceRow({ device, now }: { device: KeyDevice; now: number }): React.J
 }
 
 /**
- * The plan of a master key, under the name at the card's left: the traffic used of the limit, with the bar of it. The
- * capsules by the name carry the time; this line is only about the traffic.
+ * The clock the card counts by: it ticks once a minute while there is a period to count, and starts again from the new
+ * end when that moves. One clock for the whole card, so the state capsule and the period's capsule turn over at the
+ * same minute — «Срок истёк» there, the capsule gone here.
  */
-function KeyTraffic({ limits }: { limits: SubscriptionLimits }): React.JSX.Element {
-  const { limitBytes, usedBytes } = limits
-  const over = limitBytes !== null && usedBytes !== null && usedBytes >= limitBytes
-  const percent = limitBytes !== null && limitBytes > 0 && usedBytes !== null ? Math.min(100, Math.round((usedBytes / limitBytes) * 100)) : 0
-  return (
-    <div className="key-plan">
-      <p className="key-plan-traffic">
-        <span className="key-plan-value">{trafficUsed(limits)}</span>
-        {limitBytes !== null && usedBytes !== null && (
-          <span className="key-plan-meter" role="presentation">
-            <span className={over ? 'key-plan-meter-full' : undefined} style={{ width: `${percent}%` }} />
-          </span>
-        )}
-      </p>
-    </div>
-  )
-}
-
-/**
- * The capsules by the key's name: what its server says of it, and how long the period has left. A key the server holds
- * — or one whose period ran out while the server stays silent — says so in the state capsule, and the time has no
- * capsule of its own then; a key whose server limits nothing has no period to count either. The countdown ticks by
- * itself, without asking the server, and starts again from the new end when it moves.
- */
-function KeyCapsules({ sub }: { sub: SubscriptionView }): React.JSX.Element {
-  const limits = sub.limits
-  const expiresAt = limits?.expiresAt ?? null
+function useNow(expiresAt: number | null): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (expiresAt === null) return
@@ -143,23 +118,54 @@ function KeyCapsules({ sub }: { sub: SubscriptionView }): React.JSX.Element {
     const t = setInterval(() => setNow(Date.now()), 60_000)
     return () => clearInterval(t)
   }, [expiresAt])
+  return now
+}
 
+/**
+ * The plan of a master key, under the name: the traffic used of the limit at the left, the period's capsule at the
+ * right end of that row, and the bar of the traffic under both, across the plan's whole width.
+ */
+function KeyTraffic({ limits, now }: { limits: SubscriptionLimits; now: number }): React.JSX.Element {
+  const { limitBytes, usedBytes, expiresAt, blocked } = limits
+  const over = limitBytes !== null && usedBytes !== null && usedBytes >= limitBytes
+  const percent = limitBytes !== null && limitBytes > 0 && usedBytes !== null ? Math.min(100, Math.round((usedBytes / limitBytes) * 100)) : 0
+  // No capsule while the server holds the key or the period has run out: the state capsule says that, by the name.
+  const ended = expiresAt !== null && expiresAt <= now
+  return (
+    <div className="key-plan">
+      <div className="key-plan-row">
+        <span className="key-plan-value">{trafficUsed(limits)}</span>
+        {!blocked && !ended && (
+          <span className="key-left" title={expiresAt === null ? undefined : `до ${formatDate(expiresAt)}`}>
+            {expiresAt === null ? 'без срока' : periodLeft(expiresAt, now)}
+          </span>
+        )}
+      </div>
+      {limitBytes !== null && usedBytes !== null && (
+        <div className="key-plan-meter" role="presentation">
+          <span className={over ? 'key-plan-meter-full' : undefined} style={{ width: `${percent}%` }} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * The state capsule by the key's name: what its server says of it. A key the server holds — or one whose period ran
+ * out while the server stays silent — says so first; the time itself is the plan's capsule, under the name.
+ */
+function KeyCapsules({ sub, now }: { sub: SubscriptionView; now: number }): React.JSX.Element {
+  const limits = sub.limits
+  const expiresAt = limits?.expiresAt ?? null
   const blocked = limits?.blocked ?? null
   const ended = expiresAt !== null && expiresAt <= now
   // The server's word first: it outranks the arithmetic, and a period that ran out says so itself.
   const label = blocked ? blockLabel(blocked) : ended ? 'Срок истёк' : STATUS[sub.status].label
   const hint = blocked ? BLOCKED[blocked] : ended ? 'Оплаченный период истёк' : STATUS[sub.status].hint
   return (
-    <>
-      <span className={`key-state key-state-${blocked || ended ? 'blocked' : sub.status}`} title={hint}>
-        {label}
-      </span>
-      {!blocked && !ended && limits && (
-        <span className="key-left" title={expiresAt === null ? undefined : `до ${formatDate(expiresAt)}`}>
-          {expiresAt === null ? 'без срока' : periodLeft(expiresAt, now)}
-        </span>
-      )}
-    </>
+    <span className={`key-state key-state-${blocked || ended ? 'blocked' : sub.status}`} title={hint}>
+      {label}
+    </span>
   )
 }
 
@@ -459,7 +465,8 @@ function KeySection({ sub, running, shown = true, slots }: { sub: SubscriptionVi
     }
   }
 
-  const now = Date.now()
+  // One clock for the card's quiet lines: the period's capsule, the state capsule, «Проверено», the devices'.
+  const now = useNow(sub.limits?.expiresAt ?? null)
   const used = info ? Math.min(100, Math.round((info.devices.length / Math.max(1, info.limit)) * 100)) : 0
   // More places are bought on the MA7 account the key was issued to («Устройства», KeysDialog): only for the
   // account's own key (MA7 raises the limit of that one alone), only with its access token, and not while
@@ -512,9 +519,9 @@ function KeySection({ sub, running, shown = true, slots }: { sub: SubscriptionVi
             <h2 id={`key-${sub.id}`} className="key-name">
               {sub.name || 'Мастер-ключ'}
             </h2>
-            <KeyCapsules sub={sub} />
+            <KeyCapsules sub={sub} now={now} />
           </div>
-          {sub.limits && <KeyTraffic limits={sub.limits} />}
+          {sub.limits && <KeyTraffic limits={sub.limits} now={now} />}
           <p className="key-checked">{sub.checkedAt ? `Проверено ${formatAgo(sub.checkedAt / 1000, now)}` : 'Ещё не проверялся'}</p>
           {sub.status === 'offline' && sub.checkedAt > 0 && <GraceNote left={sub.checkedAt + OFFLINE_GRACE_MS - now} />}
         </header>

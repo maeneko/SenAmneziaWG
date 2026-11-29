@@ -3291,9 +3291,11 @@ html[data-platform='other'] .titlebar-drag {
   background: var(--error-container);
   color: var(--on-error-container);
 }
-/* How long the period has left: a quiet capsule of its own by the state — it is a fact, not a refusal. */
+/* How long the period has left: a quiet capsule at the right end of the plan's traffic row — it is a fact, not a
+   refusal — level with the traffic's own line. */
 .key-left {
   flex: none;
+  margin-left: auto;
   padding: 3px 12px;
   border-radius: 999px;
   font-size: 12px;
@@ -3302,24 +3304,30 @@ html[data-platform='other'] .titlebar-drag {
   color: var(--on-surface-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  /* Level with the state capsule, which the title's line box sits 2px under. */
-  transform: translateY(2px);
 }
-/* The plan, under the name: the traffic at the card's left, its bar under its own numbers. */
+/* The plan, under the name: the traffic at the card's left and the period's capsule at its right, both in one row, and
+   the traffic's bar under them across the plan's whole width. */
 .key-plan {
-  padding-top: 2px;
-}
-.key-plan-traffic {
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-width: 0;
-  margin: 0;
+  padding-top: 2px;
+}
+.key-plan-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
 }
 .key-plan-value {
+  min-width: 0;
+  overflow: hidden;
   font-size: 14px;
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 /* Out of time or out of traffic: the refusal the grace note and the devices' bar end in. */
 .key-plan-over {
@@ -3328,6 +3336,7 @@ html[data-platform='other'] .titlebar-drag {
 /* The same family as the devices' meter: a thin track, the used part in the accent, the full one in the refused red. */
 .key-plan-meter {
   display: block;
+  width: 100%;
   height: 5px;
   margin-top: 1px;
   overflow: hidden;
