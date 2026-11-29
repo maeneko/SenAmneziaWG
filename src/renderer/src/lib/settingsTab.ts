@@ -1,5 +1,15 @@
 export type SettingsTab = 'app' | 'interface' | 'network' | 'diagnostics' | 'experimental'
 
+/** What each section is called: on the sections' own bar, and under «Настройки» in the header where the bar
+    has no room for words (the narrowest windows). */
+export const SETTINGS_TITLES: Record<SettingsTab, string> = {
+  app: 'Приложение',
+  interface: 'Интерфейс',
+  network: 'Сеть',
+  diagnostics: 'Диагностика',
+  experimental: 'Экспериментальные'
+}
+
 const TAB_KEY = 'awg:settingsTab'
 const TABS: SettingsTab[] = ['app', 'interface', 'network', 'diagnostics', 'experimental']
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Icon, type IconName } from './ui'
-import type { SettingsTab } from '../lib/settingsTab'
+import { SETTINGS_TITLES, type SettingsTab } from '../lib/settingsTab'
 
 interface SettingsStop {
   id: SettingsTab
@@ -14,12 +14,12 @@ interface SettingsStop {
    «Приложение» walks leftmost carrying the gear: it is the ordinary settings stop, with the shipped
    outline⇄fill crossfade on it. */
 const TABS: SettingsStop[] = [
-  { id: 'app', label: 'Приложение', icon: 'settings', fill: 'settingsFill' },
-  { id: 'interface', label: 'Интерфейс', icon: 'menu' },
-  { id: 'network', label: 'Сеть', icon: 'globe' },
-  { id: 'diagnostics', label: 'Диагностика', icon: 'diagnostics' }
+  { id: 'app', label: SETTINGS_TITLES.app, icon: 'settings', fill: 'settingsFill' },
+  { id: 'interface', label: SETTINGS_TITLES.interface, icon: 'menu' },
+  { id: 'network', label: SETTINGS_TITLES.network, icon: 'globe' },
+  { id: 'diagnostics', label: SETTINGS_TITLES.diagnostics, icon: 'diagnostics' }
 ]
-const EXPERIMENTAL: SettingsStop = { id: 'experimental', label: 'Экспериментальные', icon: 'experimental' }
+const EXPERIMENTAL: SettingsStop = { id: 'experimental', label: SETTINGS_TITLES.experimental, icon: 'experimental' }
 
 const stopsFor = (experimental: boolean): SettingsStop[] => (experimental ? [...TABS, EXPERIMENTAL] : TABS)
 

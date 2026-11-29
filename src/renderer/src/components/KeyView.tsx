@@ -85,8 +85,13 @@ function trafficUsed({ limitBytes, usedBytes }: SubscriptionLimits): string {
 /** One bound device: its platform's mark, its name, and one quiet line of where it is and when it was last seen. */
 function DeviceRow({ device, now }: { device: KeyDevice; now: number }): React.JSX.Element {
   const platform = [PLATFORMS[device.platform] ?? device.platform, device.version && `v${device.version}`].filter(Boolean).join(' ') || 'неизвестно'
-  const seen = device.lastSeen ? `активность ${formatAgo(device.lastSeen, now)}` : 'ещё не выходило на связь'
-  const sub = `${platform} · ${seen}`
+  const ago = device.lastSeen ? formatAgo(device.lastSeen, now) : null
+  const seen = ago ? `активность ${ago}` : 'ещё не выходило на связь'
+  const full = `${platform} · ${seen}`
+  /* The narrow row has ~230px of line: the platform's letter already stands on the mark beside it, so the
+     line carries the two facts that change — when it was last seen and which build it runs (the whole line
+     stays in the tooltip and for a screen reader). */
+  const brief = ago ? (device.version ? `${ago} · v${device.version}` : ago) : `${seen} · ${platform}`
   return (
     <li className={`key-device${device.current ? ' key-device-current' : ''}`}>
       <span className="key-device-mark" aria-hidden="true">
@@ -96,8 +101,9 @@ function DeviceRow({ device, now }: { device: KeyDevice; now: number }): React.J
         <span className="key-device-name" title={device.name || undefined}>
           {device.name || 'Без имени'}
         </span>
-        <span className="key-device-sub" title={sub}>
-          {sub}
+        <span className="key-device-sub" title={full}>
+          <span className="key-device-sub-wide">{full}</span>
+          <span className="key-device-sub-narrow">{brief}</span>
         </span>
       </span>
       {device.current && <span className="key-device-you">это устройство</span>}

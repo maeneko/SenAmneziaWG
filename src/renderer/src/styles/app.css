@@ -636,6 +636,14 @@ body:has(.app.ui-modern) {
   min-height: 0;
   overflow: hidden;
 }
+/* A page that runs under the floating navigator (anything but «Главная», whose server bar takes that
+   place) dies at the bar's own band instead: the bar gets its floor back, so no card, text or button is
+   ever sliced by the capsules or left floating in the gaps beside them — the page ends where the bar
+   begins, and its own scrollbar ends there too. The room the bar used to take from the page's padding
+   moves here; the bar itself catches nothing. */
+.app-narrow.ui-modern:not(:has(> .server-bar-area)) .stage {
+  padding-bottom: 92px;
+}
 .sheet-layer {
   position: absolute;
   inset: 0;
@@ -946,8 +954,13 @@ body:has(.app.ui-modern) {
 /* Every plain scrolling page keeps the same reserve as its floor: fully scrolled, its last card
    ends on the capsule's top line instead of parking under it. The tunnels' screens stay out —
    the hero and the split keep reserves of their own (the body's breath, the split's 92px). */
-.app.ui-modern .content-body:not(:has(> .hero)):not(:has(> .tunnels-split)) {
+.app-wide.ui-modern .content-body:not(:has(> .hero)):not(:has(> .tunnels-split)) {
   padding-bottom: 92px;
+}
+/* The phone gives that reserve to the stage instead (the page ends where the bar begins, so nothing
+   runs under the capsules); the body keeps only its own breath. */
+.app-narrow.ui-modern .content-body:not(:has(> .hero)):not(:has(> .tunnels-split)) {
+  padding-bottom: 16px;
 }
 .ui-modern .bn-group {
   display: flex;
@@ -1200,6 +1213,33 @@ body:has(.app.ui-modern) {
 }
 .fsn-pill.fsn-quiet {
   transition: none;
+}
+/* The sections' strip keeps a breath at the phone's widths: every stop gives 4px of its own air, so the
+   longest name («Диагностика») still lands inside the capsule with room to spare at 420 — the default
+   window — instead of filling it to the last pixel. */
+@media (max-width: 479px) {
+  .bottom-nav.fsn .bn-item {
+    padding: 0 10px;
+  }
+  .bottom-nav.fsn .bn-item[aria-current='page'] {
+    padding: 0 14px;
+  }
+}
+/* The strip on the narrowest windows: the back stop and four sections, whose words alone need 312px in
+   the 254px the capsule holds there (360px window) — so the sections keep their glyphs, their 44px
+   targets and the slab that says which one is in force, while the section in force is named a line
+   under «Настройки» in the header (Brand, .brand-section). No shrinking, no sideways scrolling: every
+   stop stays whole and reachable. */
+@media (max-width: 419px) {
+  .bottom-nav.fsn .bn-text {
+    display: none;
+  }
+  .bottom-nav.fsn .bn-item[aria-current='page'] {
+    padding: 0 10px;
+  }
+  .bottom-nav.fsn .bn-item[aria-current='page'] .bn-label {
+    margin-left: 0;
+  }
 }
 /* The gear takes its stage turning — it arrives 120° off, exactly two teeth, and springs into
    rest, so the teeth read the turn (the class-free one: it plays whenever the stop comes on). */
@@ -1482,6 +1522,16 @@ html[data-platform='other'] .titlebar-drag {
   font-weight: var(--weight-regular);
   color: var(--fsw-bare-muted, var(--on-surface-muted));
 }
+/* The settings section under «Настройки»: only where the sections' bar has no room for its own words
+   (see the compact rule on .bottom-nav.fsn); elsewhere the bar names the section itself. */
+.brand-section {
+  display: none;
+}
+@media (max-width: 419px) {
+  .ui-modern .brand-section {
+    display: block;
+  }
+}
 .content-body {
   display: flex;
   flex-direction: column;
@@ -1577,6 +1627,35 @@ html[data-platform='other'] .titlebar-drag {
   align-items: center;
   text-align: center;
   padding-left: 0;
+}
+/* The phone's window can be as short as 520: the ring gives way so what sits under it — the routing
+   chip, and the server bar on the page's floor — stays whole instead of being pushed under the bar
+   or cut by the scrollport's edge. The height the rest of the column needs is fixed (the scrollport
+   keeps 353px of it: the header, the server bar and the navigator's floor, the page's own breath);
+   whatever is left is the ring's, up to its usual 176. */
+.app-narrow.ui-modern .power {
+  width: var(--ring, 176px);
+  height: var(--ring, 176px);
+}
+/* The words inside follow the ring: a smaller circle keeps a legible label instead of one that
+   touches the border. */
+.app-narrow.ui-modern .power-text {
+  font-size: max(14px, min(17px, calc(var(--ring, 176px) * 0.1)));
+}
+@media (max-height: 620px) {
+  .app-narrow.ui-modern {
+    --ring: clamp(112px, calc(100vh - 384px), 176px);
+  }
+  /* The column's own air goes too: what is left belongs to the ring. */
+  .app-narrow.ui-modern .hero {
+    gap: 14px;
+    padding: 8px 0 12px;
+  }
+  /* A connection's stats stand above the server bar in the flow: their room comes from the hero's own
+     breath first, so opening a tunnel never pushes the chip under the bar. */
+  .app-narrow.ui-modern:has(.usage-open) .hero {
+    padding-bottom: 0;
+  }
 }
 /* The phone's column and the tablet's split trade places at 960px: both sides remount, so the
    trade plays softly instead of snapping. The arriving side rises with the page's own entrance
@@ -2871,12 +2950,19 @@ html[data-platform='other'] .titlebar-drag {
   flex-direction: column;
   gap: 16px;
   width: min(480px, 100%);
-  max-height: 100%;
+  /* Belt to the grid's braces: whatever its row measured, the card never stands taller than the window
+     it is centred in, and its own body takes the scroll (see :has(.route-rules) below). */
+  max-height: min(100%, calc(100dvh - 32px));
   overflow-y: auto;
   padding: 24px;
   background: var(--surface-bright);
   border: 1px solid var(--outline-variant);
   border-radius: var(--radius-card);
+}
+/* On the phone the dialog is nearly the whole window: its ground carries the words alone, so the page
+   behind it — and the navigator under its footer's line — never reads through the buttons being pressed. */
+.app-narrow .dialog {
+  background: var(--surface-bright-solid, var(--surface-bright));
 }
 /* Adding and deleting a server are decisions read closely: over a picture their cards keep their
    own ground, as the framing dialog does. */
@@ -3477,6 +3563,19 @@ html[data-platform='other'] .titlebar-drag {
   color: var(--on-surface-muted);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* One line, two wordings: the full one wherever it fits, the short one in the phone's narrow window — where
+   the platform's own letter stands on the mark beside it and the line keeps the age and the build. */
+.key-device-sub-narrow {
+  display: none;
+}
+@media (max-width: 419px) {
+  .key-device-sub-wide {
+    display: none;
+  }
+  .key-device-sub-narrow {
+    display: inline;
+  }
 }
 .key-device-current .key-device-sub {
   color: inherit;
@@ -4724,6 +4823,15 @@ html[data-platform='other'] .titlebar-drag {
   resize: vertical;
   line-height: 1.5;
   white-space: pre;
+}
+/* In a short window the list gives way first: it is the one field that can hold more text than it shows
+   (it scrolls inside itself), and the tabs under it — «Простой», «Продвинутый» — must stay above the
+   dialog's footer instead of being cut by it. */
+@media (max-height: 780px) {
+  .split-list {
+    height: 8em;
+    min-height: 0;
+  }
 }
 
 /* The main screen's chip under the ring: one pill for both facts — what the rules do, then, after a dot, the set

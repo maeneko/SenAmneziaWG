@@ -647,7 +647,7 @@ export default function App(): React.JSX.Element {
             )}
             <header className="page-header">
               <Logo key={logoShake} className={logoShake ? 'logo-shake' : ''} onClick={tapLogo} />
-              <Brand view={view} />
+              <Brand view={view} section={view === 'settings' ? settingsTab : undefined} />
               {/* Every split names its summoned list through this pass-through slot: the component
                   that owns the list portals its h2 in, and the header lays it out as its own. */}
               <div id="pane-name" className="pane-name-slot" />
@@ -703,7 +703,12 @@ export default function App(): React.JSX.Element {
                         {cleanupPhase.status === 'running'
                           ? 'Прошлое подключение завершилось без отключения. Восстанавливаем сеть…'
                           : cleanupPhase.status === 'error'
-                            ? <>Прошлое подключение завершилось без отключения. <ErrorText text={`Не удалось восстановить сеть: ${cleanupPhase.message}`} /></>
+                            ? (
+                                <>
+                                  Прошлое подключение завершилось без отключения. Не удалось восстановить сеть:{' '}
+                                  <ErrorText text={cleanupPhase.message} />
+                                </>
+                              )
                             : 'Прошлое подключение завершилось без отключения — его DNS и маршрут до сервера могут быть ещё применены.'}
                       </span>
                       <IconButton
@@ -733,8 +738,9 @@ export default function App(): React.JSX.Element {
                   {currentSub?.status === 'revoked' && (
                     <div className="notice notice-warn" role="alert">
                       <span>
-                        Сервер больше не признаёт это устройство: мастер-ключ «{currentSub.name}» отозван или устройство
-                        удалено в панели. Если это не так, проверьте время на компьютере.
+                        <ErrorText
+                          text={`KEY-10: Сервер больше не признаёт это устройство — мастер-ключ «${currentSub.name}» отозван или устройство удалено в панели. Если это не так, проверьте время на компьютере.`}
+                        />
                       </span>
                       <IconButton
                         icon="refresh"
