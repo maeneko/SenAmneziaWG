@@ -11,6 +11,10 @@ import { describeProbe, probeTunnel, type ProbeResult } from './healthCheck'
 import { type ActiveTunnel, type TunnelController, UserCancelledError } from './TunnelController'
 
 const POLL_MS = 1000
+/** While no handshake has come yet, the tunnel is asked this often: the Android client's first ten seconds. */
+const FAST_POLL_MS = 150
+/** How long a fresh connection gets the fast poll; past this a handshake is not coming by itself. */
+const FAST_POLL_WINDOW_MS = 10_000
 /** Default for how often a live tunnel is probed end to end again (the first probe is made at the handshake). */
 const RECHECK_MS = 60_000
 /** Consecutive failed probes before the card says the tunnel carries nothing: one timeout is just a bad second. */
@@ -80,6 +84,10 @@ export class TunnelManager {
   private active: ActiveTunnel | null = null
   private states = new Map<string, TunnelState>()
   private timer: NodeJS.Timeout | null = null
+  /** Polling is running: a poll that finishes after stopPolling() must not schedule the next one. */
+  private polling = false
+  /** When the fast phase of the current poll cycle began (epoch ms). */
+  private fastSince = 0
   private busy = false
   private switching = false
   private hadHandshake = false
@@ -224,7 +232,25 @@ export class TunnelManager {
     if (this.active?.id === id) return
     this.resetAuto()
     this.resetSettingsAuto()
-    await this.start(id)
+    // «Подключение…» goes out before the settings fetch: it can take seconds, and the card must not look dead
+    // meanwhile. The very state the connect itself would set, and none is invented for a tunnel that does not exist.
+    const known = listTunnels().some((t) => t.id === id)
+    const was = this.states.get(id)
+    if (known) {
+      this.set(id, { status: 'connecting' })
+      this.push()
+    }
+    try {
+      await this.start(id)
+    } catch (err) {
+      // Refused before the tunnel was touched (its secrets are gone): the card is left as it was found.
+      if (known) {
+        if (was) this.states.set(id, was)
+        else this.set(id, { status: 'down' })
+        this.push()
+      }
+      throw err
+    }
   }
 
   /** Brings the running tunnel up again from scratch: new route, new monitor. One admin prompt, like a switch. */
@@ -654,14 +680,40 @@ export class TunnelManager {
     })
   }
 
+  /**
+   * Polls at once, then on a chain of timeouts of its own. While the tunnel has no handshake yet and the first ten
+   * seconds are not over, it is asked every FAST_POLL_MS — as the Android client does — and every POLL_MS after that.
+   */
   private startPolling(): void {
     this.stopPolling()
+    this.polling = true
+    this.fastSince = Date.now()
     void this.poll()
-    this.timer = setInterval(() => void this.poll(), POLL_MS)
+    this.schedulePoll()
+  }
+
+  /** The next poll, after this one has finished: they never pile up, and only one timer exists at a time. */
+  private schedulePoll(): void {
+    if (!this.polling || this.timer) return
+    this.timer = setTimeout(() => {
+      this.timer = null
+      if (!this.polling) return
+      void this.poll()
+        .catch(() => {})
+        .finally(() => this.schedulePoll())
+    }, this.pollGap())
+    this.timer.unref?.()
+  }
+
+  /** Fast until a handshake is seen or the fast window closes; the usual interval after that. */
+  private pollGap(): number {
+    const fast = !this.hadHandshake && Date.now() - this.fastSince < FAST_POLL_WINDOW_MS
+    return fast ? FAST_POLL_MS : POLL_MS
   }
 
   private stopPolling(): void {
-    if (this.timer) clearInterval(this.timer)
+    this.polling = false
+    if (this.timer) clearTimeout(this.timer)
     this.timer = null
   }
 
@@ -686,6 +738,8 @@ export class TunnelManager {
       this.set(active.id, { status: fresh ? 'up' : 'connecting', stats, ...(fresh && this.upSince ? { since: this.upSince } : {}) })
       this.checkRoute(Date.now())
       if (fresh) this.recheckConnectivity(active, Date.now())
+      // «Подключено» reaches the card now: the watchdog is a `ps` call of its own and must not hold the state back.
+      this.push()
       await this.checkWatchdog()
       if (this.active !== active) return // disconnected or switched meanwhile
       this.heal(fresh, Date.now())
@@ -707,7 +761,7 @@ export class TunnelManager {
       this.set(active.id, { status: 'error', error: 'Туннель остановился неожиданно' })
       // Its routes, DNS and block are still applied: «Восстановить сеть» takes them down.
       this.needsCleanup = await this.controller.hasStaleState().catch(() => true)
+      this.push()
     }
-    this.push()
   }
 }

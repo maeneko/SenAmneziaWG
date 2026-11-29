@@ -647,10 +647,23 @@ describe('around a connection', () => {
   it('fetches the newest settings before a connect, even for a tunnel that is up', async () => {
     const { m, tunnel } = await added()
     active.add(tunnel.id)
+    clock += 61_000 // the check at import is a minute old by now
     srv.rev = 'r2'
     srv.servers = [server({ endpoint: '198.51.100.1:1' })]
     await m.beforeConnect(tunnel.id)
     expect(tunnels()[0].endpoint).toBe('198.51.100.1:1')
+  })
+
+  it('spends no request on a key checked less than a minute ago, and asks again after five', async () => {
+    const { m, tunnel } = await added()
+
+    clock += 30_000
+    await m.beforeConnect(tunnel.id)
+    expect(srv.count('/sub/v1/config')).toBe(0)
+
+    clock += 5 * 60_000
+    await m.beforeConnect(tunnel.id)
+    expect(srv.count('/sub/v1/config')).toBe(1)
   })
 
   it('ignores a tunnel that is not a master key\'s', async () => {
@@ -660,6 +673,7 @@ describe('around a connection', () => {
 
   it('lets a connect go ahead on the saved settings when the server does not answer', async () => {
     const { m, tunnel } = await added()
+    clock += 61_000
     host.request.mockRejectedValue(new SenError('network'))
     await expect(m.beforeConnect(tunnel.id)).resolves.toBeUndefined()
   })

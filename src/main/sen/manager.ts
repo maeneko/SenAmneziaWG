@@ -49,6 +49,11 @@ const BEFORE_CONNECT_MS = 5_000
 const BEFORE_CONNECT_BUDGET_MS = 15_000
 /** A dead tunnel is fixed by fetching the settings, but not by hammering the server. */
 const STALE_RETRY_MS = 2 * 60_000
+/**
+ * A key's server asked a moment ago has nothing newer to say: a connect within this of the last check spends no
+ * request of its own on it (as the Android client does with its master key).
+ */
+const BEFORE_CONNECT_FRESH_MS = 60_000
 
 /** What the manager needs from the rest of the app; everything else it reaches through the stores. */
 export interface SenHost {
@@ -604,8 +609,11 @@ export class SenManager {
     // put a second one behind it. That is what lets a `rekey` reach this connect before the tunnel comes up
     // with the old key; a server that does not answer in the budget means the connect goes on what is saved.
     const running = this.inFlight.get(sub.id)
+    // Nothing on the way, and the server was asked less than a minute ago: that answer is the current settings,
+    // so the connect asks nothing more. The grace rule below still has the last word on it.
+    const justChecked = !running && this.host.now() - sub.checkedAt < BEFORE_CONNECT_FRESH_MS
     if (running) await withTimeout(running.then(() => undefined, () => undefined), BEFORE_CONNECT_BUDGET_MS)
-    else await withTimeout(this.refresh(sub.id, { force: true }), BEFORE_CONNECT_MS)
+    else if (!justChecked) await withTimeout(this.refresh(sub.id, { force: true }), BEFORE_CONNECT_MS)
     const now = getSubscription(sub.id)
     if (now && now.status !== 'revoked' && outOfGrace(now.checkedAt, this.host.now())) {
       throw new AppError('KEY-21', undefined, `Мастер-ключ «${now.name}»`)

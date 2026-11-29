@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AppState, Tunnel } from '../src/shared/types'
+import type { AppState, Tunnel, TunnelState } from '../src/shared/types'
 
 const tunnel = { id: 't1', name: 'Германия', endpoint: '130.17.24.128:47619', awg: { jc: 0, jmin: 0, jmax: 0, s1: 0, s2: 0, h1: '1', h2: '2', h3: '3', h4: '4', extra: {} } } as unknown as Tunnel
 const tunnel2 = { ...tunnel, id: 't2', name: 'Финляндия', endpoint: '2.27.175.125:47619' } as Tunnel
+/** Whether a tunnel's secrets are on this computer; a test that needs them gone turns it off. */
+const store = vi.hoisted(() => ({ secrets: true }))
 vi.mock('../src/main/store', () => ({
   listTunnels: () => [tunnel, tunnel2],
-  loadSecrets: () => ({ privateKey: 'k' })
+  loadSecrets: () => (store.secrets ? { privateKey: 'k' } : null)
 }))
 const { TunnelManager } = await import('../src/main/tunnel/manager')
 const { Logger } = await import('../src/main/logger')
@@ -30,7 +32,10 @@ function setup(over: Record<string, unknown> = {}) {
   return { controller, log, manager, state: () => last! }
 }
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  store.secrets = true
+})
 
 describe('stale session after a reboot', () => {
   it('is reported on start, with a warning in the journal', async () => {
@@ -690,5 +695,101 @@ describe('leftovers of a dead session at start-up', () => {
     await manager.init({ cleanup: true })
     expect(controller.cleanup).not.toHaveBeenCalled()
     expect(state().needsCleanup).toBe(true)
+  })
+})
+
+describe('the handshake poll', () => {
+  it('runs every 150 ms until the handshake is seen, then once a second', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let handshake = 0
+    const stats = vi.fn(async () => ({ rxBytes: 1, txBytes: 1, lastHandshakeSec: handshake }))
+    const { manager } = setup({ hasStaleState: vi.fn(async () => false), stats })
+    await manager.connect('t1')
+
+    stats.mockClear()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(stats.mock.calls.length).toBeGreaterThan(1) // 150, 300, … 900
+
+    handshake = Math.floor(Date.now() / 1000)
+    await vi.advanceTimersByTimeAsync(200) // the next fast poll sees it
+    stats.mockClear()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(stats.mock.calls.length).toBe(1)
+    manager.dispose()
+    vi.useRealTimers()
+  })
+
+  it('goes back to the fast cadence for every new connection', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let handshake = Math.floor(Date.now() / 1000)
+    const stats = vi.fn(async () => ({ rxBytes: 1, txBytes: 1, lastHandshakeSec: handshake }))
+    const { manager } = setup({ hasStaleState: vi.fn(async () => false), stats })
+    await manager.connect('t1')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(stats.mock.calls.length).toBe(1) // up: one poll a second
+
+    handshake = 0 // the interface came up again and has no handshake yet
+    stats.mockClear()
+    await manager.reconnect()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(stats.mock.calls.length).toBeGreaterThan(1)
+    manager.dispose()
+    vi.useRealTimers()
+  })
+})
+
+describe('«Подключено» and the watchdog', () => {
+  it('is pushed without waiting for a watchdog check that never answers', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const watchdogAlive = vi.fn(() => new Promise<boolean>(() => {}))
+    const { manager, state } = setup({
+      hasStaleState: vi.fn(async () => false),
+      stats: vi.fn(async () => ({ rxBytes: 1, txBytes: 1, lastHandshakeSec: Math.floor(Date.now() / 1000) })),
+      watchdogAlive
+    })
+    await manager.connect('t1')
+    await vi.advanceTimersByTimeAsync(200)
+    expect(watchdogAlive).toHaveBeenCalled()
+    expect(state().states.t1.status).toBe('up')
+    manager.dispose()
+    vi.useRealTimers()
+  })
+})
+
+describe('the «Подключение…» state', () => {
+  it('is pushed before the settings fetch and the secrets read, and «Подключено» follows', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const pushed: AppState[] = []
+    let during: TunnelState | undefined
+    const controller = {
+      up: vi.fn(async () => ({ id: 't1', iface: 'utun7' })),
+      down: vi.fn(async () => {}),
+      stats: vi.fn(async () => ({ rxBytes: 1, txBytes: 1, lastHandshakeSec: Math.floor(Date.now() / 1000) })),
+      recover: vi.fn(async (): Promise<{ id: string; iface: string } | null> => null),
+      hasStaleState: vi.fn(async () => false),
+      cleanup: vi.fn(async () => {})
+    }
+    const probe = async () => ({ routeIface: 'utun7', resolverIface: 'default', tcp: 'ok' as const, tcpMs: 1, dns: 'ok' as const, rxDelta: 1, txDelta: 1 })
+    let manager: InstanceType<typeof TunnelManager>
+    const hooks = { beforeConnect: vi.fn(async () => { during = manager.snapshot().states.t1 }) }
+    manager = new TunnelManager(controller, (s) => pushed.push(s), new Logger(), tail, probe, () => false, hooks)
+
+    await manager.connect('t1')
+    expect(hooks.beforeConnect).toHaveBeenCalledOnce()
+    expect(during).toMatchObject({ status: 'connecting' })
+    await vi.advanceTimersByTimeAsync(200)
+
+    const statuses = pushed.map((s) => s.states.t1?.status)
+    expect(statuses[0]).toBe('connecting')
+    expect(statuses.indexOf('up')).toBeGreaterThan(statuses.indexOf('connecting'))
+    manager.dispose()
+    vi.useRealTimers()
+  })
+
+  it('a connect that fails before the tunnel is touched leaves the card as it was found', async () => {
+    store.secrets = false
+    const { manager, state } = setup()
+    await expect(manager.connect('t1')).rejects.toThrow(/^TUN-02: /)
+    expect(state().states.t1.status).toBe('down')
   })
 })
