@@ -12,10 +12,11 @@ import {
   type SetupOptions,
   type SetupProgress
 } from '../../shared/types'
-import { ERROR_CANCELLED, runElevated } from './elevate'
+import { ERROR_CANCELLED, readElevationFailure, runElevated } from './elevate'
 import { type AskPassword, PKEXEC_CANCELLED, runElevatedLinux } from './elevateLinux'
 import { hasCommand, packageHint } from '../linuxPackages'
 import { installedAppEnv, readInstalledDir, MAINTENANCE_FLAG } from './mode'
+import { setupLog } from './diag'
 import { createSetupUpdater, type Updater } from '../update'
 import { createUninstaller } from '../uninstall'
 import { ProgressFollower, type SetupEvent } from './progress'
@@ -228,9 +229,13 @@ async function installForReal(
 
   if (code === ERROR_CANCELLED) return 'cancelled'
   if (code !== 0) {
-    // The helper says what broke itself; this is only for when it could not even start.
+    // The helper says what broke itself; this is only for when it could not even start. PowerShell's stderr is
+    // not for the screen: with the stream redirected it is a CLIXML document, and a declined consent prompt is
+    // the usual reason the helper never started (its text is kept in the diagnostic log either way).
     if (!reportedFailure) {
-      send(IPC.setupFailed, { step: 0, message: stderr || `Установщик завершился с кодом ${code}.` })
+      const { message, raw } = readElevationFailure(code, stderr)
+      if (raw) setupLog(`install: elevated step failed (code ${code}) — ${raw.replace(/\s+/g, ' ').slice(0, 4000)}`)
+      send(IPC.setupFailed, { step: 0, message })
     }
     return 'failed'
   }

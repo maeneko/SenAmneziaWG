@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, net, Notification, powerMonitor, shell, WebContentsView, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, net, Notification, powerMonitor, screen, shell, WebContentsView, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
@@ -53,6 +53,9 @@ import {
   readInstalledVersion,
   relaunchArgs,
   seamlessOf,
+  exitWaitMs,
+  EXIT_WAIT_MS,
+  SEAMLESS_EXIT_WAIT_MS,
   MAINTENANCE_FLAG,
   SETUP_HANDOFF_KEY,
   updatedOf,
@@ -176,6 +179,22 @@ function loadPage(contents: WebContents, page: 'app' | 'setup', query?: Record<s
 
 const PRELOAD = (): string => join(__dirname, '../preload/index.js')
 
+/** The window it opens at: phone-sized by default (the single-column layout, design.md Part III §1). */
+const DEFAULT_SIZE = { width: 420, height: 880 }
+
+/**
+ * Room enough for the page as it stands: the tallest screens («Маршрутизация», «Профиль») fit at 880, and the
+ * short ones fit with room to spare. A smaller display gets the window it can hold — never below the minimum,
+ * and never larger than the work area, so the title bar does not end up under the taskbar.
+ */
+function defaultSize(): { width: number; height: number } {
+  const area = screen.getPrimaryDisplay().workAreaSize
+  return {
+    width: Math.min(DEFAULT_SIZE.width, Math.max(360, area.width - 40)),
+    height: Math.min(DEFAULT_SIZE.height, Math.max(520, area.height - 40))
+  }
+}
+
 /** `bounds`: where to open — the window it replaces, so the swap does not move anything. */
 function createWindow(
   setup?: SetupInfo,
@@ -183,9 +202,7 @@ function createWindow(
   opts: { hidden?: boolean; query?: Record<string, string>; isolated?: boolean } = {}
 ): void {
   const win = new BrowserWindow({
-    // Phone-sized by default: the single-column layout (design.md Part III §1); it can still be widened.
-    width: 420,
-    height: 780,
+    ...defaultSize(),
     ...bounds,
     minWidth: 360,
     minHeight: 520,
@@ -315,7 +332,7 @@ async function relaunchInstalled(info: SetupInfo, seamless: SeamlessArgs, reveal
   try {
     // staged() has just told the application to go; the profile, and the files just swapped in, are still
     // held until it has.
-    await waitForExit(waitPidOf(process.argv), 15_000, 100)
+    await waitForExit(waitPidOf(process.argv), EXIT_WAIT_MS, 100)
     if (!existsSync(exe)) throw new Error('нет такого файла')
     const child = spawn(exe, args, { cwd: info.defaultPath, detached: true, stdio: 'ignore', env: installedAppEnv(process.env) })
     await new Promise<void>((resolve, reject) => {
@@ -974,7 +991,17 @@ let installFromFile: string | null = null
 // обновить» comes up while that application is still closing, and must not take it for a second window.
 // `--wait-pid=` is only ever passed by us — to the installer, and to the installed copy the seamless setup
 // hands over to — so it is honoured whoever asks: the lock belongs to the one the pid names until it has gone.
-const primary = waitForExit(waitPidOf(process.argv)).then(async () => {
+// A seamless setup waits for the application it replaces with its five minutes (setup/mode.ts: exitWaitMs):
+// it is not idle meanwhile — it unpacks, asks for the rights and copies — and the application does not go
+// before the setup has said `shown`. Running out of that budget is not a lost lock race: the setup has not
+// even started its work, so it must leave the lock alone (taking it would only make the application report a
+// failed update) and go.
+const primary = waitForExit(waitPidOf(process.argv), exitWaitMs(process.argv)).then(async (gone) => {
+  if (!gone && seamlessOf(process.argv) !== null) {
+    setupLog(`handoff: старая копия не закрылась за ${SEAMLESS_EXIT_WAIT_MS / 60_000} минут — выходим`)
+    app.quit()
+    return false
+  }
   // A setup the person started by hand while this application runs: the taken lock is not a dead end, the
   // payload tells the running application which installer it is and it runs it as the seamless update.
   const handoff = setupMode && !seamlessOf(process.argv) ? { [SETUP_HANDOFF_KEY]: installerFileOf() } : undefined
@@ -1071,9 +1098,11 @@ async function reportEngine(): Promise<void> {
 
 /** The application proper: the tunnel manager behind the backend of this platform, and the IPC the page talks to. */
 function startApp(): void {
-  // Folders of past seamless updates: one per update, never read again once it is over.
-  void sweepHandoffDirs().then((gone) => {
-    if (gone.length) setupLog(`update: убрано старых каталогов переноса — ${gone.length}`)
+  // Folders of past seamless updates: one per update, never read again once it is over. Nothing of ours is in
+  // flight at a start — the update that ran is over either way — so all of them go, save the one this process
+  // talks through (a seamless setup: deleting it would take the markers the application is watching for).
+  void sweepHandoffDirs({ keep: seamlessOf(process.argv)?.handoff ?? null }).then((gone) => {
+    if (gone.length) setupLog(`update: убрано каталогов переноса — ${gone.length}`)
   })
   // «Репорт» says how loaded the processor was over the last half hour: that needs readings from before it.
   startCpuSampler()

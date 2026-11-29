@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
+import { HANDOFF_TIMEOUT_MS } from '../update/handoff'
 
 /** Where helper/setup_linux.go's `register` writes what it installed (registry.go's Linux counterpart). */
 export const LINUX_INSTALL_JSON = '/etc/senawg/install.json'
@@ -244,16 +245,40 @@ export function waitPidOf(argv: readonly string[]): number | null {
   return Number.isInteger(pid) && pid > 0 ? pid : null
 }
 
-/** Resolves once `pid` has exited, or after `timeoutMs` whatever it is doing. */
-export async function waitForExit(pid: number | null, timeoutMs = 15_000, stepMs = 100): Promise<void> {
-  if (pid === null) return
+/**
+ * How long a start waits for the process named by `--wait-pid=`: the update over a running application has
+ * already covered its window, so this is only the moment that application needs to let go of the lock and
+ * of the files about to be replaced.
+ */
+export const EXIT_WAIT_MS = 15_000
+
+/**
+ * The same wait in a seamless update's setup: the application it replaces stays up until the setup has staged
+ * everything and said `shown`, which on a cold machine — unpacking, the consent prompt, a slow antivirus —
+ * takes far longer than a quarter of a minute. It is the very budget the application gives the setup to say
+ * `shown` (update/handoff.ts), so neither side outlasts the other.
+ */
+export const SEAMLESS_EXIT_WAIT_MS = HANDOFF_TIMEOUT_MS
+
+/** The budget this start waits with: the seamless setup gets its five minutes, every other start the 15 s. */
+export function exitWaitMs(argv: readonly string[]): number {
+  return seamlessOf(argv) ? SEAMLESS_EXIT_WAIT_MS : EXIT_WAIT_MS
+}
+
+/**
+ * Resolves once `pid` has exited (`true`), or after `timeoutMs` whatever it is doing (`false`). A null pid
+ * is nothing to wait for.
+ */
+export async function waitForExit(pid: number | null, timeoutMs = EXIT_WAIT_MS, stepMs = 100): Promise<boolean> {
+  if (pid === null) return true
   const until = Date.now() + timeoutMs
   while (Date.now() < until) {
     try {
       process.kill(pid, 0)
     } catch {
-      return // ESRCH: gone (EPERM cannot happen for our own user's process)
+      return true // ESRCH: gone (EPERM cannot happen for our own user's process)
     }
     await new Promise((resolve) => setTimeout(resolve, stepMs))
   }
+  return false
 }

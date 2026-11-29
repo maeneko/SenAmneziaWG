@@ -3,9 +3,11 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ERROR_CANCELLED, elevationScript, quoteWinArg } from '../src/main/setup/elevate'
+import { ERROR_CANCELLED, ELEVATION_FAILED_MARK, ELEVATION_REFUSED_MESSAGE, elevationScript, plainPowerShellText, quoteWinArg, readElevationFailure } from '../src/main/setup/elevate'
 import {
   defaultInstallDir,
+  exitWaitMs,
+  EXIT_WAIT_MS,
   isSetupMode,
   isMaintenanceMode,
   installerFileOf,
@@ -17,11 +19,13 @@ import {
   parseRegVersion,
   relaunchArgs,
   seamlessOf,
+  SEAMLESS_EXIT_WAIT_MS,
   updateFromAppArgs,
   updatedOf,
   waitForExit,
   waitPidOf
 } from '../src/main/setup/mode'
+import { HANDOFF_TIMEOUT_MS } from '../src/main/update/handoff'
 import { ProgressFollower, parseProgressLine } from '../src/main/setup/progress'
 
 describe('isSetupMode', () => {
@@ -148,6 +152,46 @@ describe('elevationScript', () => {
     expect(script).toContain(`NativeErrorCode -eq ${ERROR_CANCELLED}`)
     expect(ERROR_CANCELLED).toBe(1223)
   })
+
+  it('marks a failed prompt in ASCII, whatever console encoding is in between', () => {
+    expect(script).toContain(ELEVATION_FAILED_MARK)
+    expect(ELEVATION_FAILED_MARK).toMatch(/^[\x20-\x7e]+$/)
+  })
+})
+
+/** What PowerShell leaves on stderr when its error stream is not a console: progress records, then the error. */
+const CLIXML_REFUSED = `#< CLIXML
+<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><Obj S="progress" RefId="0"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T><TN>1</TN><MS><I32 N="SourceId">1</I32><PR N="Record"><AV>Подготовка модулей к запуску.</AV><AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD>Завершено</SD></PR></MS></Obj><Obj S="progress" RefId="1"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T><TN>1</TN><MS><I32 N="SourceId">1</I32><PR N="Record"><AV>Подготовка к запуску процесса.</AV><AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD>Завершено</SD></PR></MS></Obj><S S="Error">Start-Process : This command cannot be run due to the error: The operation was canceled by the user._x000D__x000A_At line:4 char:8_x000D__x000A_+   $p = Start-Process -FilePath &apos;F:\\SenAWG-0.9.3-setup.exe&apos; -Verb RunAs_x000D__x000A_+ CategoryInfo          : InvalidOperation: (:) [Start-Process], InvalidOperationException_x000D__x000A_+ FullyQualifiedErrorId : InvalidOperationException,Microsoft.PowerShell.Commands.StartProcessCommand_x000D__x000A_ </S></Objs>`
+
+describe('the elevated step that never started', () => {
+  it('reads the words out of the error record instead of the document around them', () => {
+    expect(plainPowerShellText(CLIXML_REFUSED)).toBe(
+      'Start-Process : This command cannot be run due to the error: The operation was canceled by the user.'
+    )
+  })
+
+  it('says what can be done about a declined prompt, and keeps the raw stream for the log', () => {
+    const failed = readElevationFailure(1, CLIXML_REFUSED)
+    expect(failed.message).toBe(ELEVATION_REFUSED_MESSAGE)
+    expect(failed.message).toContain('Start-Service SenAWGHelper')
+    expect(failed.raw).toBe(CLIXML_REFUSED.trim())
+  })
+
+  it('takes a refusal the exception reported itself — the words are not always there', () => {
+    expect(readElevationFailure(ERROR_CANCELLED, '').message).toBe(ELEVATION_REFUSED_MESSAGE)
+    expect(readElevationFailure(1, 'SENAWG-ELEVATION-FAILED Отменено пользователем.').message).toBe(ELEVATION_REFUSED_MESSAGE)
+  })
+
+  it('has nothing to show when only progress records came back', () => {
+    const progressOnly = CLIXML_REFUSED.slice(0, CLIXML_REFUSED.indexOf('<S S="Error">')) + '</Objs>'
+    expect(plainPowerShellText(progressOnly)).toBe('')
+    expect(readElevationFailure(1, progressOnly).message).toBe('Установщик завершился с кодом 1.')
+  })
+
+  it('passes plain words through as they are', () => {
+    expect(readElevationFailure(1, 'Access is denied.\r\n').message).toBe('Access is denied.')
+    expect(readElevationFailure(7, '').message).toBe('Установщик завершился с кодом 7.')
+  })
 })
 
 describe('parseProgressLine', () => {
@@ -269,22 +313,39 @@ describe('update started from the application', () => {
   it('waits for the application to exit, and no longer than it has to', async () => {
     const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 300)'])
     const started = Date.now()
-    await waitForExit(child.pid ?? null, 5000, 20)
+    expect(await waitForExit(child.pid ?? null, 5000, 20)).toBe(true)
     expect(Date.now() - started).toBeGreaterThanOrEqual(200)
     expect(Date.now() - started).toBeLessThan(3000)
   })
 
-  it('gives up waiting after the timeout', async () => {
+  it('gives up waiting after the timeout, and says so', async () => {
     const started = Date.now()
-    await waitForExit(process.pid, 150, 20)
+    expect(await waitForExit(process.pid, 150, 20)).toBe(false)
     expect(Date.now() - started).toBeLessThan(1000)
   })
 
   it('is nothing to wait for in an ordinary start — the flag is only ever passed by us', async () => {
     // What the installed copy looks like after the update, and every ordinary start: no --wait-pid=, no wait.
     const started = Date.now()
-    await waitForExit(waitPidOf(['C:\\Program Files\\SenAWG\\SenAWG.exe', '--updated=0.9.3']))
+    expect(await waitForExit(waitPidOf(['C:\\Program Files\\SenAWG\\SenAWG.exe', '--updated=0.9.3']))).toBe(true)
     expect(Date.now() - started).toBeLessThan(500)
+  })
+})
+
+describe('the budget a start waits for the application it replaces', () => {
+  const seamless = ['SenAWG.exe', '--update-from-app', '--wait-pid=18856', '--seamless', '--handoff=C:\\Temp\\senawg-update-gX1mH6']
+
+  it('gives a seamless setup the five minutes the application gives it to say «shown»', () => {
+    expect(EXIT_WAIT_MS).toBe(15_000)
+    expect(SEAMLESS_EXIT_WAIT_MS).toBe(HANDOFF_TIMEOUT_MS)
+    expect(SEAMLESS_EXIT_WAIT_MS).toBe(5 * 60_000)
+    expect(exitWaitMs(seamless)).toBe(SEAMLESS_EXIT_WAIT_MS)
+  })
+
+  it('leaves every other start as it was: the older visible update, and an ordinary one', () => {
+    expect(exitWaitMs(['SenAWG.exe', '--update-from-app', '--wait-pid=18856'])).toBe(EXIT_WAIT_MS)
+    expect(exitWaitMs(['SenAWG.exe', '--wait-pid=18856', '--updated=0.9.3'])).toBe(EXIT_WAIT_MS)
+    expect(exitWaitMs(['SenAWG.exe'])).toBe(EXIT_WAIT_MS)
   })
 })
 

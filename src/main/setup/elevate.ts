@@ -4,6 +4,15 @@ import { execFile } from 'node:child_process'
 export const ERROR_CANCELLED = 1223
 
 /**
+ * The consent prompt was never answered: declined at the protected desktop, or Windows refused to show it.
+ * The usual reason the install needed the rights at all is a stopped SenAWGHelper, so the way out is to start
+ * it — which is something the person can do, unlike reading PowerShell's error stream.
+ */
+export const ELEVATION_REFUSED_MESSAGE =
+  'Не удалось переустановить: Windows запросила права администратора, а запрос отклонили. ' +
+  'Поднимите службу SenAWGHelper (Start-Service SenAWGHelper) и повторите.'
+
+/**
  * One argument the way CommandLineToArgvW reads it back: quoted, with backslashes doubled only where
  * they sit in front of a quote (Windows paths end in backslashes and contain spaces all the time).
  */
@@ -23,10 +32,14 @@ export function quoteWinArg(arg: string): string {
 
 const psQuote = (s: string): string => `'${s.replaceAll("'", "''")}'`
 
+/** Written by the trap below before its message: the one part of stderr a console encoding cannot garble. */
+export const ELEVATION_FAILED_MARK = 'SENAWG-ELEVATION-FAILED'
+
 /**
  * The PowerShell that runs `exe` behind the UAC prompt and comes back with its exit code. Start-Process
  * -Verb RunAs is how an unelevated process asks for a consent prompt; -Wait is what lets us know when it
- * ended. Declining the prompt is reported as ERROR_CANCELLED, every other failure as 1 with its text on stderr.
+ * ended. Declining the prompt is reported as ERROR_CANCELLED where the exception says so, and otherwise as
+ * 1 with its text on stderr, marked so the side that reads it knows the prompt was never answered.
  */
 export function elevationScript(exe: string, args: readonly string[]): string {
   const argumentList = args.map(quoteWinArg).join(' ')
@@ -37,10 +50,68 @@ export function elevationScript(exe: string, args: readonly string[]): string {
     '  exit $p.ExitCode',
     '} catch {',
     `  if ($_.Exception.NativeErrorCode -eq ${ERROR_CANCELLED}) { exit ${ERROR_CANCELLED} }`,
-    '  [Console]::Error.WriteLine($_.Exception.Message)',
+    `  [Console]::Error.WriteLine(${psQuote(`${ELEVATION_FAILED_MARK} `)} + $_.Exception.Message)`,
     '  exit 1',
     '}'
   ].join('\n')
+}
+
+const XML_ENTITIES: Record<string, string> = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" }
+
+/** CLIXML's escapes: `_x000D_` for a carriage return, `&#10;` for a line feed, `&lt;` for a bracket. */
+function decodeXml(text: string): string {
+  return text
+    .replace(/_x([0-9A-Fa-f]{4})_/g, (_m, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/&#x([0-9A-Fa-f]+);/g, (_m, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_m, dec: string) => String.fromCharCode(Number(dec)))
+    .replace(/&(lt|gt|amp|quot|apos);/g, (_m, name: string) => XML_ENTITIES[name])
+}
+
+/** PowerShell's error records, in the serialisation it writes when its error stream is not a console. */
+const CLIXML_ERROR = /<S S="Error">([\s\S]*?)<\/S>/g
+const CLIXML = /#< CLIXML|<Objs[\s>]/
+
+/** The first line of an error record: the message itself; the location hints below it are for a terminal. */
+const firstLine = (text: string): string =>
+  text
+    .split(/\r\n|\r|\n/)
+    .map((line) => line.trim())
+    .find(Boolean) ?? ''
+
+/**
+ * What PowerShell said, read back as text. Its stderr is not always plain words: with the stream redirected it
+ * is a CLIXML document, progress records included, and the message sits in `<S S="Error">` — escaped, and with
+ * the console's own encoding in between. Progress records alone carry no words of ours and give ''.
+ */
+export function plainPowerShellText(stderr: string): string {
+  const raw = stderr.trim()
+  if (!raw) return ''
+  const records = [...raw.matchAll(CLIXML_ERROR)].map((m) => firstLine(decodeXml(m[1]))).filter(Boolean)
+  if (records.length) return records.join(' ')
+  if (CLIXML.test(raw)) return ''
+  return raw
+    .split(/\r\n?|\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('#'))
+    .join(' ')
+}
+
+/** A prompt that was declined or never shown, in the words of any locale the exception may come in. */
+const ELEVATION_REFUSED =
+  /SENAWG-ELEVATION-FAILED|\b1223\b|800704c7|cancel+ed by the user|operation (?:has been|was) cancel+ed|отмен[её]н|отклон[её]н/i
+
+/**
+ * The elevated step ended without the helper ever reporting a step of its own: `code` is what PowerShell
+ * exited with, `stderr` what it left there. `message` is for the screen — the check's own words, or the human
+ * one when the prompt was declined — and `raw` is for the diagnostic log, untouched.
+ */
+export function readElevationFailure(code: number, stderr: string): { message: string; raw: string } {
+  const raw = stderr.trim()
+  const text = plainPowerShellText(raw)
+  if (code === ERROR_CANCELLED || ELEVATION_REFUSED.test(raw) || ELEVATION_REFUSED.test(text)) {
+    return { message: ELEVATION_REFUSED_MESSAGE, raw }
+  }
+  return { message: text || `Установщик завершился с кодом ${code}.`, raw }
 }
 
 export interface ElevatedResult {
