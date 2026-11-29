@@ -12,6 +12,7 @@ import {
   type SetupOptions,
   type SetupProgress
 } from '../../shared/types'
+import { codedMessage, type ErrorCode } from '../../shared/errorCatalog'
 import { ERROR_CANCELLED, readElevationFailure, runElevated } from './elevate'
 import { type AskPassword, PKEXEC_CANCELLED, runElevatedLinux } from './elevateLinux'
 import { hasCommand, packageHint } from '../linuxPackages'
@@ -80,14 +81,17 @@ export function registerSetupIpc(host: SetupHost): void {
     }
     host.window()?.webContents.send(channel, payload)
   }
-  const forward = (events: SetupEvent[]): boolean => {
+  const forward = (events: SetupEvent[], forScreen: (f: SetupFailure) => SetupFailure): boolean => {
     let failed = false
     for (const e of events) {
       if (e.kind === 'staged') staged()
       else if (e.kind === 'step') send(IPC.setupProgress, { step: e.step, state: e.state })
       else {
         failed = true
-        send(IPC.setupFailed, { step: e.step, message: e.message })
+        // The helper words themselves are never shown: a code that fits replaces them on the screen, and they
+        // stay in the setup's diagnostic log either way.
+        setupLog(`setup: step ${e.step} failed — ${e.message.replace(/\s+/g, ' ').slice(0, 4000)}`)
+        send(IPC.setupFailed, forScreen({ step: e.step, message: e.message }))
       }
     }
     return failed
@@ -180,7 +184,10 @@ export function registerSetupIpc(host: SetupHost): void {
   })
 
   // «Обновить» and «Удалить» on the «уже установлен» screen.
-  const log = (level: 'info' | 'warn' | 'error', message: string): void => console[level === 'info' ? 'log' : level](`setup: ${message}`)
+  const log = (level: 'info' | 'warn' | 'error', message: string): void => {
+    setupLog(`setup: ${message}`)
+    console[level === 'info' ? 'log' : level](`setup: ${message}`)
+  }
   let updater: Updater | null = null
   ipcMain.on(IPC.setupUpdate, () => {
     const u = (updater ??= createSetupUpdater({ send: (state) => host.window()?.webContents.send(IPC.setupUpdateState, state), log }))
@@ -188,7 +195,9 @@ export function registerSetupIpc(host: SetupHost): void {
     void u.check().then(() => (u.get().kind === 'ready' ? u.install() : undefined))
   })
   const uninstaller = createUninstaller({
-    send: (channel, payload) => host.window()?.webContents.send(channel, payload),
+    // The screen gets the code the removal step has; the helper's sentence stays in the log above.
+    send: (channel, payload) =>
+      host.window()?.webContents.send(channel, channel === IPC.uninstallFailed ? removalFailure(payload as SetupFailure) : payload),
     // Nothing in this window talks to the service, so there is nothing to hold off or let go again.
     pause: () => undefined,
     resume: () => undefined,
@@ -199,10 +208,56 @@ export function registerSetupIpc(host: SetupHost): void {
 }
 
 type Outcome = 'ok' | 'failed' | 'cancelled'
+/** Whatever the helper reports, with each failure turned into what the screen should show it as. */
+type Forward = (events: SetupEvent[], forScreen: (failure: SetupFailure) => SetupFailure) => boolean
+
+/** The steps the helper reports (helper/internal/setup/report.go — the numbers must agree). */
+const STEP_FILES = 0
+const STEP_SERVICE = 1
+/** helper/internal/setup/remove.go: the removal's middle step is the service, as the install's is. */
+const REMOVE_STEP_SERVICE = 1
+
+/**
+ * The catalogue code for the step the helper broke at, or null where no code fits — then its own sentence
+ * stays on screen. The step, not the words: step 1 is the service on every platform, and the one place the
+ * words have to tell two things apart is macOS, where the plist or launchctl failed rather than the service.
+ */
+export function installFailureCode(step: number, message: string): ErrorCode | null {
+  if (step === STEP_FILES) return 'INS-04'
+  if (step === STEP_SERVICE) return /plist|launchctl|launchd/i.test(message) ? 'INS-14' : 'INS-05'
+  return null
+}
+
+/** The removal shows INS-12 for its service step; a stop or a file step has no code of its own. */
+export function removalFailureCode(step: number): ErrorCode | null {
+  return step === REMOVE_STEP_SERVICE ? 'INS-12' : null
+}
+
+/** The picked folder the helper really installs into: helper/internal/setup/appdir.go's AppDir. */
+export function appDirOf(picked: string): string {
+  const p = picked.trim().replace(/[\\/]+$/, '')
+  if (!p) return ''
+  const cut = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'))
+  if (p.slice(cut + 1).toLowerCase() === 'senawg') return p
+  return p.startsWith('/') ? `${p}/SenAWG` : `${p}\\SenAWG`
+}
+
+/** An install failure as the screen shows it; `folder` fills INS-04's «в {folder}». */
+export function installFailure(failure: SetupFailure, folder: string): SetupFailure {
+  const code = installFailureCode(failure.step, failure.message)
+  if (!code) return failure
+  return { ...failure, message: codedMessage(code, code === 'INS-04' ? { folder: appDirOf(folder) } : undefined) }
+}
+
+/** A removal failure as the screen shows it, its step's code or its own words. */
+export function removalFailure(failure: SetupFailure): SetupFailure {
+  const code = removalFailureCode(failure.step)
+  return code ? { ...failure, message: codedMessage(code) } : failure
+}
 
 async function installForReal(
   path: string,
-  forward: (events: SetupEvent[]) => boolean,
+  forward: Forward,
   send: (channel: string, payload: SetupFailure) => void,
   extraArgs: string[] = []
 ): Promise<Outcome> {
@@ -213,8 +268,9 @@ async function installForReal(
   writeFileSync(progressFile, '')
   const follower = new ProgressFollower(progressFile)
   let reportedFailure = false
+  const onScreen = (f: SetupFailure): SetupFailure => installFailure(f, path)
   const timer = setInterval(() => {
-    reportedFailure = forward(follower.read()) || reportedFailure
+    reportedFailure = forward(follower.read(), onScreen) || reportedFailure
   }, 150)
 
   let code: number
@@ -225,7 +281,7 @@ async function installForReal(
   } finally {
     clearInterval(timer)
   }
-  reportedFailure = forward(follower.read()) || reportedFailure // whatever came in the last moments
+  reportedFailure = forward(follower.read(), onScreen) || reportedFailure // whatever came in the last moments
   rmSync(progressFile, { force: true })
 
   if (code === ERROR_CANCELLED) return 'cancelled'
@@ -234,8 +290,9 @@ async function installForReal(
     // not for the screen: with the stream redirected it is a CLIXML document, and a declined consent prompt is
     // the usual reason the helper never started (its text is kept in the diagnostic log either way).
     if (!reportedFailure) {
-      const { message, raw } = readElevationFailure(code, stderr, words)
-      if (raw) setupLog(`install: elevated step failed (code ${code}) — ${raw.replace(/\s+/g, ' ').slice(0, 4000)}`)
+      const { message, detail, raw } = readElevationFailure(code, stderr, words)
+      const said = [detail, raw.replace(/\s+/g, ' ').slice(0, 4000)].filter(Boolean).join(' · ')
+      if (said) setupLog(`install: elevated step failed (code ${code}) — ${said}`)
       send(IPC.setupFailed, { step: 0, message })
     }
     return 'failed'
@@ -251,14 +308,15 @@ async function installForReal(
  */
 async function installForRealLinux(
   path: string,
-  forward: (events: SetupEvent[]) => boolean,
+  forward: Forward,
   send: (channel: string, payload: SetupFailure) => void,
   ask: AskPassword,
   extraArgs: string[] = []
 ): Promise<Outcome> {
   // Nothing here can ask for the administrator's rights without it: say which package, before trying.
   if (!hasCommand('pkexec')) {
-    send(IPC.setupFailed, { step: 0, message: `Не найден pkexec. Установите пакет ${packageHint('pkexec')}` })
+    setupLog(`install: pkexec not found — ${packageHint('pkexec')}`)
+    send(IPC.setupFailed, { step: 0, message: codedMessage('SVC-13', { package: packageHint('pkexec') }) })
     return 'failed'
   }
   const from = dirname(process.execPath)
@@ -270,8 +328,9 @@ async function installForRealLinux(
   // creates it itself (internal/setup/report.go, O_CREATE) the moment it has something to report.
   const follower = new ProgressFollower(progressFile)
   let reportedFailure = false
+  const onScreen = (f: SetupFailure): SetupFailure => installFailure(f, path)
   const timer = setInterval(() => {
-    reportedFailure = forward(follower.read()) || reportedFailure
+    reportedFailure = forward(follower.read(), onScreen) || reportedFailure
   }, 150)
 
   let code: number
@@ -281,7 +340,7 @@ async function installForRealLinux(
   } finally {
     clearInterval(timer)
   }
-  reportedFailure = forward(follower.read()) || reportedFailure
+  reportedFailure = forward(follower.read(), onScreen) || reportedFailure
   // Owned by root (awg-helper created it), so this unprivileged process cannot always remove it — /tmp's
   // sticky bit means only the owner (or root) may unlink a file there. Best effort; /tmp takes care of it.
   try {

@@ -186,36 +186,42 @@ describe('the elevated step that never started', () => {
     )
   })
 
-  it('says what can be done about a declined prompt, and keeps the raw stream for the log', () => {
+  it('shows a declined prompt as PRM-02, and keeps the human way out and the raw stream for the log', () => {
     const failed = readElevationFailure(1, CLIXML_REFUSED)
-    expect(failed.message).toBe(ELEVATION_REFUSED_MESSAGE)
-    expect(failed.message).toContain('Start-Service SenAWGHelper')
+    expect(failed.message).toBe('PRM-02: Без прав администратора переустановить SenAWG нельзя')
+    expect(failed.detail).toBe(ELEVATION_REFUSED_MESSAGE)
+    expect(failed.detail).toContain('Start-Service SenAWGHelper')
     expect(failed.raw).toBe(CLIXML_REFUSED.trim())
   })
 
   it('takes a refusal the exception reported itself — the words are not always there', () => {
-    expect(readElevationFailure(ERROR_CANCELLED, '').message).toBe(ELEVATION_REFUSED_MESSAGE)
-    expect(readElevationFailure(1, 'SENAWG-ELEVATION-FAILED Отменено пользователем.').message).toBe(ELEVATION_REFUSED_MESSAGE)
+    expect(readElevationFailure(ERROR_CANCELLED, '').message).toMatch(/^PRM-02: /)
+    expect(readElevationFailure(1, 'SENAWG-ELEVATION-FAILED Отменено пользователем.').message).toMatch(/^PRM-02: /)
   })
 
-  it('has nothing to show when only progress records came back', () => {
+  it('has nothing but the code when only progress records came back; it is not a refusal, and says so', () => {
     const progressOnly = CLIXML_REFUSED.slice(0, CLIXML_REFUSED.indexOf('<S S="Error">')) + '</Objs>'
     expect(plainPowerShellText(progressOnly)).toBe('')
-    expect(readElevationFailure(1, progressOnly).message).toBe('Установщик завершился с кодом 1.')
+    const failed = readElevationFailure(1, progressOnly)
+    expect(failed.message).toBe('PRM-04: Не удалось выполнить действие с правами администратора')
+    expect(failed.detail).toBe('Установщик завершился с кодом 1.')
   })
 
-  it('passes plain words through as they are', () => {
-    expect(readElevationFailure(1, 'Access is denied.\r\n').message).toBe('Access is denied.')
-    expect(readElevationFailure(7, '').message).toBe('Установщик завершился с кодом 7.')
+  it('keeps plain words as the detail, never on the screen', () => {
+    const denied = readElevationFailure(1, 'Access is denied.\r\n')
+    expect(denied.message).toBe('PRM-04: Не удалось выполнить действие с правами администратора')
+    expect(denied.detail).toBe('Access is denied.')
+    expect(readElevationFailure(7, '').message).toBe('PRM-04: Не удалось выполнить действие с правами администратора')
+    expect(readElevationFailure(7, '').detail).toBe('Установщик завершился с кодом 7.')
   })
 
   it('reads the words from the file the script writes, where no console encoding can reach', () => {
     const words = 'Start-Process : Не удалось выполнить операцию из-за следующей ошибки: Операция была отменена пользователем.'
     // The stream itself arrives as mojibake in the console's code page; the file does not.
     const garbled = '\uFFFD?\uFFFD\x27\uFFFD\uFFFD\uFFFD? \uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD'
-    expect(readElevationFailure(1, garbled, words).message).toBe(ELEVATION_REFUSED_MESSAGE)
-    expect(readElevationFailure(1, '', 'Доступ запрещён.').message).toBe('Доступ запрещён.')
-    expect(readElevationFailure(1, 'Access is denied.', '').message).toBe('Access is denied.')
+    expect(readElevationFailure(1, garbled, words).detail).toBe(ELEVATION_REFUSED_MESSAGE)
+    expect(readElevationFailure(1, '', 'Доступ запрещён.').detail).toBe('Доступ запрещён.')
+    expect(readElevationFailure(1, 'Access is denied.', '').detail).toBe('Access is denied.')
   })
 })
 

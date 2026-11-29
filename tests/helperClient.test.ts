@@ -69,7 +69,7 @@ describe('HelperClient', () => {
     const path = serve((sock) => sock.end(JSON.stringify({ ok: false, code: 'BUSY', error: 'Туннель уже активен' }) + '\n'))
     const err = await new HelperClient(path).request({ op: 'up' }).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(HelperError)
-    expect(err).toMatchObject({ message: 'TUN-05: VPN уже включён', code: 'BUSY', detail: 'Туннель уже активен' })
+    expect(err).toMatchObject({ message: 'TUN-04: Дождитесь завершения текущей операции', code: 'BUSY', detail: 'Туннель уже активен' })
   })
 
   it('reports a garbled reply', async () => {

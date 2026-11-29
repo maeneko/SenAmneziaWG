@@ -99,9 +99,9 @@ describe('LinuxHelperController.up', () => {
     expect(calls.some((c) => c.op === 'up')).toBe(true)
   })
 
-  it('lets a failure of the service reach the caller with its own message', async () => {
+  it('lets a failure of the service reach the caller as the code its kind has', async () => {
     const { client } = fakeClient({ up: helperFailure('BUSY', 'Туннель уже активен') })
-    await expect(new LinuxHelperController(client).up(tunnel, secrets)).rejects.toThrow('TUN-05: ')
+    await expect(new LinuxHelperController(client).up(tunnel, secrets)).rejects.toThrow('TUN-04: ')
   })
 })
 

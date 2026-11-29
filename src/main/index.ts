@@ -866,13 +866,15 @@ function registerIpc(): void {
     ui()?.send(IPC.stateEvent, manager.snapshot())
   })
 
-  // «Об SenAWG» shows this, so a failure is an answer too, not an error dialog.
+  // «Об SenAWG» shows this, so a failure is an answer too, not an error dialog — but not the exception's own
+  // words: the engine is simply unknown, and what broke goes to the journal as every other failure does.
   handle(IPC.getAbout, async (): Promise<AboutInfo> => {
     const info = { app: buildId(app.getVersion()) }
     try {
       return { ...info, engine: (await backend.describe()).engine }
     } catch (err) {
-      return { ...info, engine: err instanceof Error ? err.message : String(err) }
+      logger.warn(failureLine(err))
+      return { ...info, engine: 'неизвестно' }
     }
   })
 

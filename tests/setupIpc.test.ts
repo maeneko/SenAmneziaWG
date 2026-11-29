@@ -22,7 +22,7 @@ vi.mock('electron', () => ({
   net: { fetch: vi.fn() }
 }))
 
-const { registerSetupIpc } = await import('../src/main/setup')
+const { registerSetupIpc, installFailureCode, removalFailureCode, installFailure, removalFailure } = await import('../src/main/setup')
 
 const info: SetupInfo = {
   mode: 'update',
@@ -114,5 +114,34 @@ describe('the seamless update where the install ends', () => {
     entered()
     await vi.advanceTimersByTimeAsync(1)
     expect(h.calls.at(-1)).toBe('showApp')
+  })
+})
+
+describe('the helper’s failing step on the install screen', () => {
+  it('is INS-04 for the file copy, with the folder the helper really copies into', () => {
+    const failed = installFailure({ step: 0, message: 'не удалось скопировать файлы программы в C:\\Program Files\\SenAWG: доступ запрещён' }, 'C:\\Program Files')
+    expect(failed.message).toBe('INS-04: Не удалось скопировать файлы SenAWG в C:\\Program Files\\SenAWG — изменения отменены')
+    expect(installFailureCode(0, 'что угодно')).toBe('INS-04')
+  })
+
+  it('is INS-05 for the service, INS-14 only where the plist or launchctl is named', () => {
+    expect(installFailureCode(1, 'не удалось установить службу SenAWG: Access is denied.')).toBe('INS-05')
+    expect(installFailureCode(1, 'launchd не принял службу SenAWG (Bootstrap failed: 5)')).toBe('INS-14')
+    expect(installFailureCode(1, 'не удалось записать /Library/LaunchDaemons/com.senawg.helper.plist: permission denied')).toBe('INS-14')
+  })
+
+  it('is INS-12 for the removal’s service step', () => {
+    expect(removalFailureCode(1)).toBe('INS-12')
+    expect(removalFailure({ step: 1, message: 'служба не останавливается' }).message).toBe(
+      'INS-12: Не удалось удалить службу SenAWG — перезагрузите компьютер и повторите удаление'
+    )
+  })
+
+  it('leaves a step with no code of its own alone, words and all', () => {
+    expect(installFailureCode(2, 'установленный awg-helper не запускается: exit status 1')).toBeNull()
+    const failure = { step: 2, message: 'установленный awg-helper не запускается: exit status 1' }
+    expect(installFailure(failure, '/opt')).toEqual(failure)
+    expect(removalFailureCode(0)).toBeNull()
+    expect(removalFailure({ step: 2, message: 'файлы заняты' })).toEqual({ step: 2, message: 'файлы заняты' })
   })
 })

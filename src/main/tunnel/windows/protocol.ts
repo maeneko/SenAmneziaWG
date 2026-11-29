@@ -94,7 +94,9 @@ export function helperFailure(code = 'UNKNOWN', message = ''): HelperError {
   const of = (errorCode: ErrorCode, params?: Record<string, string>): HelperError => new HelperError(errorCode, code, detail, params)
   switch (code) {
     case 'BUSY':
-      return of('TUN-05')
+      // Not «already connected»: the service is in the middle of another operation. Our own «already up» is
+      // TUN-05, decided in the manager (tunnel/manager.ts) before the service is asked at all.
+      return of('TUN-04')
     case 'CONF_INVALID':
       return of('CFG-10')
     case 'TUNNEL_DEAD':
@@ -120,7 +122,9 @@ export function helperFailure(code = 'UNKNOWN', message = ''): HelperError {
       if (/службу туннеля/.test(message)) return of('TUN-14', { action: /остановить/.test(message) ? 'остановила' : 'запустила' })
       if (/launchd|Объекты входа/.test(message)) return of('SVC-12')
       if (/установлена (не полностью|неправильно)/.test(message)) return of('SVC-11')
-      return of('TUN-07')
+      // A fault the service named as its own, with nothing in the words to be more specific about: the same
+      // internal error the `default` branch gives, not «VPN не включился» — the tunnel may not be involved at all.
+      return of('SVC-09')
     }
     case 'BAD_REQUEST':
       return of('SVC-15')

@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { codedMessage } from '../../shared/errorCatalog'
 
 /** ERROR_CANCELLED: the user pressed «Нет» in the UAC prompt. Not a failure — nothing was touched. */
 export const ERROR_CANCELLED = 1223
@@ -113,18 +114,21 @@ const ELEVATION_REFUSED =
 /**
  * The elevated step ended without the helper ever reporting a step of its own: `code` is what PowerShell
  * exited with, `stderr` what it left there, and `words` the same message read back from the file the script
- * writes it to (the stream's code page may have mangled the Cyrillic, the file's UTF-8 cannot). `message` is
- * for the screen — the check's own words, or the human one when the prompt was declined — and `raw` is for
- * the diagnostic log, untouched.
+ * writes it to (the stream's code page may have mangled the Cyrillic, the file's UTF-8 cannot). A prompt that
+ * was declined is PRM-02 and says how to get out of it; anything else is PRM-04, because all we know is that
+ * the rights were not granted — guessing «права администратора» for a missing file would be a lie. `detail`
+ * is what only the diagnostic log sees, and `raw` stays untouched.
  */
-export function readElevationFailure(code: number, stderr: string, words?: string): { message: string; raw: string } {
+export function readElevationFailure(code: number, stderr: string, words?: string): { message: string; detail: string; raw: string } {
   const raw = stderr.trim()
   const said = (words ?? '').trim()
   const text = said || plainPowerShellText(raw)
-  if (code === ERROR_CANCELLED || ELEVATION_REFUSED.test(raw) || ELEVATION_REFUSED.test(text)) {
-    return { message: ELEVATION_REFUSED_MESSAGE, raw }
+  const refused = code === ERROR_CANCELLED || ELEVATION_REFUSED.test(raw) || ELEVATION_REFUSED.test(text)
+  return {
+    message: refused ? codedMessage('PRM-02', { action: 'переустановить SenAWG' }) : codedMessage('PRM-04'),
+    detail: refused ? ELEVATION_REFUSED_MESSAGE : text || `Установщик завершился с кодом ${code}.`,
+    raw
   }
-  return { message: text || `Установщик завершился с кодом ${code}.`, raw }
 }
 
 export interface ElevatedResult {

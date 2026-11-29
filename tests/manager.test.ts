@@ -719,6 +719,29 @@ describe('the handshake poll', () => {
     vi.useRealTimers()
   })
 
+  it('a socket that is gone stops the tunnel, and the card carries TUN-08', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let dead = false
+    const { manager, log, state } = setup({
+      hasStaleState: vi.fn(async () => true),
+      stats: vi.fn(async () => {
+        if (dead) throw new AppError('TUN-08', undefined, 'сокет amneziawg-go закрыт')
+        return { rxBytes: 1, txBytes: 1, lastHandshakeSec: Math.floor(Date.now() / 1000) }
+      })
+    })
+    await manager.connect('t1')
+    await vi.advanceTimersByTimeAsync(1_000)
+    dead = true
+    await vi.advanceTimersByTimeAsync(1_000)
+    manager.dispose()
+    vi.useRealTimers()
+    expect(state().activeId).toBeNull()
+    expect(state().states.t1.status).toBe('error')
+    expect(state().states.t1.error).toMatch(/^TUN-08: /)
+    // The raw reason is the journal's alone.
+    expect(log.list().some((e) => e.message.startsWith('[TUN-08]') && e.message.includes('сокет amneziawg-go закрыт'))).toBe(true)
+  })
+
   it('goes back to the fast cadence for every new connection', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let handshake = Math.floor(Date.now() / 1000)

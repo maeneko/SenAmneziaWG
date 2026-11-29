@@ -141,7 +141,7 @@ export function AppSettingsView({ settings, onChange, uninstallError, onUninstal
             </p>
             {uninstallError && (
               <p className="form-error" role="alert">
-                {uninstallError}
+                <ErrorText text={uninstallError} />
               </p>
             )}
             <Button

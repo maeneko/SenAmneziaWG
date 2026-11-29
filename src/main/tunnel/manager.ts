@@ -752,13 +752,15 @@ export class TunnelManager {
         this.log.warn(failureLine(err))
         return this.autoReconnect('VPN не отвечает')
       }
-      // Socket gone: the daemon died underneath us.
+      // Socket gone: the daemon died underneath us. The catalogue's «VPN неожиданно отключился» is what the
+      // card shows; the socket itself is the detail only the journal gets.
       this.stopPolling()
       this.finishTail()
       this.active = null
-      this.log.error('Туннель остановился неожиданно (сокет amneziawg-go закрыт)')
+      const dead = new AppError('TUN-08', undefined, 'сокет amneziawg-go закрыт')
+      this.log.error(failureLine(dead))
       if (this.controller.failsClosed) this.log.warn(FAILED_CLOSED_MESSAGE)
-      this.set(active.id, { status: 'error', error: 'Туннель остановился неожиданно' })
+      this.set(active.id, { status: 'error', error: dead.message })
       // Its routes, DNS and block are still applied: «Восстановить сеть» takes them down.
       this.needsCleanup = await this.controller.hasStaleState().catch(() => true)
       this.push()

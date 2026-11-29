@@ -208,3 +208,19 @@ describe('WindowsHelperController.up: routing', () => {
     expect(calls.find((c) => c.op === 'up')?.dns).toBeUndefined()
   })
 })
+
+describe('the helper’s refusal as a catalogue code', () => {
+  it('BUSY is an operation already under way, not «VPN уже включён»', () => {
+    expect(helperFailure('BUSY', 'идет другая операция')).toMatchObject({
+      errorCode: 'TUN-04',
+      message: 'TUN-04: Дождитесь завершения текущей операции'
+    })
+  })
+
+  it('an unrecognised service fault is the service’s internal error, not «VPN не включился»', () => {
+    expect(helperFailure('SERVICE', 'служба ответила как-то иначе')).toMatchObject({
+      errorCode: 'SVC-09',
+      message: 'SVC-09: Внутренняя ошибка службы SenAWG — пришлите репорт'
+    })
+  })
+})

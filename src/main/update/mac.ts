@@ -2,15 +2,20 @@ import { execFile, spawn } from 'node:child_process'
 import { access, constants, mkdtemp, readdir, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
+import type { ErrorCode } from '../../shared/errorCatalog'
 import { updatedArgs, type RelaunchArgs } from '../setup/mode'
 import { AppError } from '../appError'
 
 const BUNDLE_ID = 'com.senawg.desktop'
 
-const run = (file: string, args: string[]): Promise<string> =>
+/**
+ * A tool of the install, failing as the code its caller knows: attaching the image is UPD-25, reading a bundle's
+ * plist UPD-26, copying over the installed copy UPD-29. The tool's own words go to the journal as the detail.
+ */
+const run = (file: string, args: string[], failure: ErrorCode = 'UPD-29'): Promise<string> =>
   new Promise((resolve, reject) => {
     execFile(file, args, { timeout: 5 * 60_000 }, (err, stdout, stderr) => {
-      if (err) reject(new AppError('UPD-29', undefined, `${basename(file)}: ${(stderr || err.message).trim()}`))
+      if (err) reject(new AppError(failure, undefined, `${basename(file)}: ${(stderr || err.message).trim()}`))
       else resolve(stdout.trim())
     })
   })
@@ -32,8 +37,9 @@ export function cannotReplace(bundle: string): string | null {
   return null
 }
 
+/** A bundle whose plist cannot be read is not a bundle this update can use: UPD-26, not the catch-all. */
 const plist = (app: string, key: string): Promise<string> =>
-  run('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', join(app, 'Contents', 'Info.plist')])
+  run('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', join(app, 'Contents', 'Info.plist')], 'UPD-26')
 
 /**
  * Stages the new version from the downloaded disk image beside the running one: `<folder>/.SenAWG-<v>.app`,
@@ -53,7 +59,8 @@ async function stage(dmg: string, version: string, bundle: string): Promise<stri
   }
   const work = await mkdtemp(join(tmpdir(), 'senawg-dmg-'))
   const mount = join(work, 'mnt')
-  await run('/usr/bin/hdiutil', ['attach', dmg, '-nobrowse', '-readonly', '-noautoopen', '-mountpoint', mount])
+  // Cannot be attached — damaged, truncated, not a disk image at all: the offer is «скачайте с сайта» again.
+  await run('/usr/bin/hdiutil', ['attach', dmg, '-nobrowse', '-readonly', '-noautoopen', '-mountpoint', mount], 'UPD-25')
   try {
     const name = (await readdir(mount)).find((f) => f.endsWith('.app'))
     if (!name) throw new AppError('UPD-25')
@@ -73,7 +80,8 @@ async function copyApp(source: string, version: string, staged: string): Promise
     if (found !== version) throw new AppError('UPD-26', undefined, `версия ${found}, а не ${version}`)
 
     await rm(staged, { recursive: true, force: true })
-    await run('/usr/bin/ditto', [source, staged])
+    // Copying beside the running copy is preparing the replacement: UPD-29, the catch-all that stays for it.
+    await run('/usr/bin/ditto', [source, staged], 'UPD-29')
     // Downloaded by this process, so not quarantined; cleared anyway, as Keystone does, so the first start
     // of the new version never stops at a Gatekeeper question.
     await run('/usr/bin/xattr', ['-dr', 'com.apple.quarantine', staged]).catch(() => undefined)

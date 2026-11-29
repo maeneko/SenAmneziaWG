@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { codedMessage, splitErrorCode } from '@shared/errorCatalog'
 import type { SetupFailure, SetupProgress, UninstallResult } from '@shared/types'
+import { errorText } from '../lib/errors'
+import { ErrorText } from './ErrorText'
 import { Button, Logo } from './ui'
 
 /** 2πr for r = 59: the ring's full length. */
@@ -10,6 +13,21 @@ type StepState = 'pending' | 'active' | 'done' | 'failed'
 type Phase = 'waiting' | 'working' | 'failed' | 'done' | 'final' | 'leaving'
 
 const reducedMotion = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+/** helper/internal/setup/remove.go: the removal's middle step is the service — INS-12's situation. */
+const REMOVE_STEP_SERVICE = 1
+
+/** The step's failure as the screen shows it: the service step's code, or its own words where no code fits. */
+function shownFailure(step: number, message: string): string {
+  if (splitErrorCode(message).code || step !== REMOVE_STEP_SERVICE) return message
+  return codedMessage('INS-12')
+}
+
+/** An IPC rejection made presentable: a coded error as it is, anything else as the catalogue's unexpected one. */
+function rejected(err: unknown): string {
+  const message = errorText(err)
+  return splitErrorCode(message).code ? message : codedMessage('ERR-00')
+}
 
 /**
  * The logo between the header and the ring. It always has the ring logo's size and only ever scales
@@ -116,8 +134,9 @@ export function RemoveScreen({ keepData, onReturn, onClosed }: {
     })
     const offFailed = window.awg.onUninstallFailed(({ step, message }: SetupFailure) => {
       if (!alive) return
-      errorRef.current = message
-      setError(message)
+      const shown = shownFailure(step, message)
+      errorRef.current = shown
+      setError(shown)
       setSteps((prev) => prev.map((s, i) => (i === step ? 'failed' : s)))
       // The ring stops where it stopped: how far it got is part of the answer.
       const now = arc.current ? parseFloat(getComputedStyle(arc.current).strokeDashoffset) : NaN
@@ -140,7 +159,8 @@ export function RemoveScreen({ keepData, onReturn, onClosed }: {
         },
         (err: unknown) => {
           if (!alive) return
-          const message = err instanceof Error ? err.message : String(err)
+          console.error('uninstall:', err)
+          const message = rejected(err)
           errorRef.current = message
           setError(message)
           setPhase('failed')
@@ -239,7 +259,7 @@ export function RemoveScreen({ keepData, onReturn, onClosed }: {
 
       {error && phase !== 'leaving' && (
         <p className="notice remove-error" role="alert">
-          {error}
+          <ErrorText text={error} />
         </p>
       )}
       {phase === 'failed' && (
