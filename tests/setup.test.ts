@@ -226,7 +226,7 @@ describe('the elevated step that never started', () => {
     const failed = readElevationFailure(1, CLIXML_REFUSED)
     expect(failed.message).toBe('PRM-02: Без прав администратора переустановить SenAWG нельзя')
     expect(failed.detail).toBe(ELEVATION_REFUSED_MESSAGE)
-    expect(failed.detail).toContain('Start-Service SenAWGHelper')
+    expect(failed.detail).toContain('подтвердите запрос')
     expect(failed.raw).toBe(CLIXML_REFUSED.trim())
   })
 

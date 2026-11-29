@@ -96,6 +96,9 @@
   var foot = document.getElementById('foot')
   var introTitle = document.getElementById('intro-title')
   var introSub = document.getElementById('intro-sub')
+  var adminNote = document.getElementById('admin-note')
+  // The prompt is part of installing on Windows, not a surprise: it is said before the button is pressed.
+  if (!linux) adminNote.hidden = false
   var expressLabel = document.querySelector('#express span')
   var firstKey = document.getElementById('first-key')
   var desktopIcon = document.getElementById('desktop-icon')

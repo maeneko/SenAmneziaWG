@@ -44,6 +44,9 @@
               <div class="panel panel-on" id="panel-intro">
                 <h1 class="setup-title" id="intro-title">Добро пожаловать!</h1>
                 <p class="setup-sub" id="intro-sub">Установим SenAWG на этот компьютер.</p>
+                <!-- Windows only: the files and the service go where only an administrator can write, so the
+                     consent prompt is part of installing — say so before it appears (installer.js). -->
+                <p class="setup-sub" id="admin-note" hidden>Windows спросит права администратора: служба и файлы программы ставятся в Program Files.</p>
                 <div class="setup-actions">
                   <button class="btn btn-filled sl" id="express"><span>Быстрая установка</span></button>
                   <button class="btn btn-tonal sl" id="manual"><span>Выбрать папку</span></button>

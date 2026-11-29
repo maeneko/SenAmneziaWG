@@ -85,6 +85,17 @@
   width: 100%;
   height: 252px;
 }
+
+/* Windows: the consent prompt is said before it can appear, and that line needs the room the panel did not
+   have. The mark sits above this box, so the extra height moves the footer down, not the logo. */
+.setup-panel:has(#admin-note:not([hidden])) {
+  height: 284px;
+}
+
+/* «Уже установлен» carries four choices instead of two: the same panel, and the note's line on top of it. */
+.setup[data-installed] .setup-panel:has(#admin-note:not([hidden])) {
+  height: 348px;
+}
 .panel {
   position: absolute;
   inset: 0;

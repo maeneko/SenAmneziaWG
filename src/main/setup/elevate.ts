@@ -10,12 +10,13 @@ export const ERROR_CANCELLED = 1223
 
 /**
  * The consent prompt was never answered: declined at the protected desktop, or Windows refused to show it.
- * The usual reason the install needed the rights at all is a stopped SenAWGHelper, so the way out is to start
- * it — which is something the person can do, unlike reading PowerShell's error stream.
+ * The rights are needed every time — the files and the service go to Program Files, where only an
+ * administrator writes, and a running SenAWGHelper does not change that — so the way out is to say yes to
+ * that prompt, not to fix something first.
  */
 export const ELEVATION_REFUSED_MESSAGE =
-  'Не удалось переустановить: Windows запросила права администратора, а запрос отклонили. ' +
-  'Поднимите службу SenAWGHelper (Start-Service SenAWGHelper) и повторите.'
+  'Установка отменена: Windows спросила права администратора, а запрос отклонили. ' +
+  'Повторите и подтвердите запрос — служба и файлы программы ставятся в Program Files.'
 
 /**
  * One argument the way CommandLineToArgvW reads it back: quoted, with backslashes doubled only where
