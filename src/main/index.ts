@@ -26,6 +26,7 @@ import { describeDevice, startCpuSampler } from './deviceInfo'
 import { Logger, RepeatFilter, formatEntries, parseDaemonLine } from './logger'
 import { readPywal } from './pywal'
 import { loadSettings, loadUiSettings, saveSettings, writeSettingsFile } from './settings'
+import { ensureBuiltins } from './config/builtin'
 import { ConfigService } from './config/service'
 import { resolveRouting } from '../shared/routingRules'
 import { resolveDns, sanitizeUiSettings } from '../shared/uiSettings'
@@ -577,6 +578,12 @@ function registerIpc(): void {
    * carries the rules. Every apply replaces `routing` alone in settings.json and leaves the previous file in
    * settings.json.bak; the rest of the settings is not this screen's to change.
    */
+  // «Россия» comes with the application: written on the first start, when routing-profiles.json does not exist yet.
+  try {
+    ensureBuiltins(app.getPath('userData'), Date.now())
+  } catch (err) {
+    logger.warn(`config: встроенные наборы не записались — ${failureLine(err)}`)
+  }
   const config = new ConfigService({
     dir: app.getPath('userData'),
     load: loadSettings,

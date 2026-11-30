@@ -43,6 +43,12 @@ Stored next to the app's settings in `app.getPath('userData')/routing-profiles.j
 { "version": 1, "active": "Работа", "items": [{ "name": "Работа", "savedAt": 1764…, "routing": { … } }] }
 ```
 
+- **Built-in set.** On the first start, when `routing-profiles.json` does not exist yet,
+  `ensureBuiltins()` (`src/main/config/builtin.ts`, called from `index.ts` next to `new ConfigService`) writes
+  «Россия»: `mode: 'lists'`, `final: 'proxy'`, `bypass.sites` = 97 Russian domains from
+  `src/shared/builtinSets.ts` (government, banks, shops, media, telecom, travel — suffixes, no wildcards).
+  `active` stays `null`, so the routing in force is still «По умолчанию». Only a *missing file* is seeded: a set
+  the person deleted or renamed stays that way. The lab builds the same first row from `builtinSets()`.
 - `active` is the name of the set in force, or `null`. `null` is the «По умолчанию» row the person sees first:
   their own rules with no set name. That row has no edit and no delete; tapping it clears `active` and leaves
   the rules untouched (`configProfileClear`).

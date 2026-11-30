@@ -11,6 +11,7 @@
 import type { AppNotice, AppState, AwgApi, KeyDevice, KeyDevices, KeyQuote, LogEntry, LogLevel, LogSource, RevealView, SetupFailure, SetupProgress, SubscriptionLimits, Tunnel, TunnelState, TunnelStats, UpdateState } from '@shared/types'
 import { accountName, hasAccessToken } from '@shared/account'
 import { BETA_NOTICE } from '@shared/notices'
+import { builtinSets } from '@shared/builtinSets'
 import { UI_DEFAULTS, type UiSettings } from '@shared/uiSettings'
 import { ERRORS, errorArea, type ErrorCode } from '@shared/errorCatalog'
 import { labCoded, labLogged } from './labErrors'
@@ -658,8 +659,9 @@ const configLong = (): Record<string, unknown> => ({
   }
 })
 const CONFIG_DAY = 86_400_000
-/** Eight sets, as a person keeps them: a long name to cut, empty lists, and rules of every kind. */
+/** The set the application installs itself, then eight a person keeps: a long name to cut, empty lists, rules of every kind. */
 const CONFIG_NAMES = [
+  'Россия',
   'Домашний',
   'Работа',
   'Поездки',
@@ -670,10 +672,11 @@ const CONFIG_NAMES = [
   'Старый телефон'
 ]
 /** Days ago each was saved, in the order above. */
-const CONFIG_SAVED_DAYS = [2, 9, 41, 6, 120, 15, 300, 33]
+const CONFIG_SAVED_DAYS = [0, 2, 9, 41, 6, 120, 15, 300, 33]
 let configSettings: Record<string, unknown> = cfg().configLong ? configLong() : configBasics()
 /** The sets differ in their rules — the page's editor shows exactly that part of the file. */
 const configSetRouting = [
+  builtinSets()[0].routing,
   { ...UI_DEFAULTS.routing, mode: 'simple' as const, simple: { kind: 'except' as const, sites: ['ozon.ru', 'wildberries.ru'] } },
   {
     ...UI_DEFAULTS.routing,

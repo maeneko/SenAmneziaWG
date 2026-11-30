@@ -158,7 +158,7 @@ export function labDefaults(platform: LabPlatform): LabConfig {
     configApply: 'ok',
     configExport: 'ok',
     configLoadFile: 'ok',
-    configProfiles: 8,
+    configProfiles: 9,
     configLong: false,
     optionsSupported: true,
     canUninstall: platform !== 'mac',

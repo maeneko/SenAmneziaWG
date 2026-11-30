@@ -685,7 +685,7 @@ const current = (): { id: string; name: string; status: string; sub?: AppState['
     s,
     'Наборы',
     ...seg<number>(
-      [[0, 'Нет'], [1, 'Один'], [3, 'Три'], [8, 'Восемь']],
+      [[0, 'Нет'], [1, 'Один'], [3, 'Три'], [9, 'Девять']],
       (v) => saved.cfg.configProfiles === v,
       (v) => {
         saved.cfg.configProfiles = v
