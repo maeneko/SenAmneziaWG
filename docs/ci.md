@@ -1,6 +1,6 @@
 # CI/CD
 
-Всё описано в `.github/workflows/ci.yml` (GitHub Actions).
+CI описан в `.github/workflows/ci.yml` (GitHub Actions).
 
 | Когда | Что происходит |
 |---|---|
@@ -23,6 +23,36 @@
 Релиз на GitHub создаётся с заголовком `SenAWG <версия>` и описанием из коммитов с прошлого тега; тег с дефисом
 (`v0.6.0-beta`) становится пре-релизом. Если релиз для тега уже опубликован вручную, в него только докладываются
 файлы. Релиз, созданный самим CI, повторного запуска не вызывает — так устроен `GITHUB_TOKEN`.
+
+## Локальная сборка
+
+`npx electron-builder` ничего не собирает: он упаковывает то, что уже лежит в `out/` и в `resources/`. Поэтому:
+
+1. `npm run build` — typecheck и `electron-vite build`. Без него в `out/` нет ни главного процесса, ни
+   рендерера, и упаковывать нечего.
+2. Хелперы — до упаковки. `extraResources` берёт `resources/win`, `resources/bin` и `resources/linux/${arch}`,
+   а это каталоги из `.gitignore`: не собранные уедут пустыми (electron-builder на это только предупреждает
+   «file source doesn't exist» и продолжает), и установщик поставит приложение без службы и движка.
+
+| Команда | Что кладёт |
+|---|---|
+| `npm run build:awg` | `resources/bin/amneziawg-go` — движок для macOS, universal |
+| `npm run build:helper:mac` | `resources/bin/awg-helper` — служба macOS, universal, только на macOS (cgo) |
+| `npm run build:helper` | `resources/win/awg-helper.exe` и `wintun.dll` — кросс-сборка с macOS |
+| `npm run build:helper:linux` | `resources/linux/x64/awg-helper` и `amneziawg-go` |
+
+`package.json` связывает это в `build:mac`, `build:win` и `build:linux` — CI запускает именно их.
+
+**Когда GitHub недоступен,** macOS-сборку можно сделать с локальным Electron:
+
+```
+npx electron-builder --mac --dir --config.electronDist=node_modules/electron/dist
+```
+
+Инструменты и Electron, которые electron-builder тянет с GitHub (`nsis-resources`, `winCodeSign`,
+`electron-v44.x-win32-x64.zip`), копятся в `~/Library/Caches/electron-builder/` (распакованные каталоги — там
+же, архивы — в `downloads/`) и `~/Library/Caches/electron/`, где zip Electron лежит в подпапке с хешем своего
+адреса. Их можно положить туда заранее или докачать (`curl -C -`) вместо ожидания electron-builder.
 
 ## Сервер
 
@@ -130,8 +160,13 @@ releases/blobs/<2 знака>/<sha256>.br                    ← общие дл
 
 - **Linux.** Только x64: приложение спрашивает `GET /api/page/downloads/linux` и скачивает
   `SenAWG-<версия>-linux-x64.run`, который отдаёт сайт (`src/main/update/server.ts`); на другой архитектуре
-  обновлений нет. Сборка ни разу не запускалась на настоящем Linux (`docs/linux.md`).
-- **Подписи.** Сборки не подписаны (`identity: null` в `electron-builder.yml`): macOS покажет предупреждение Gatekeeper, Windows — SmartScreen.
+  обновлений нет. На настоящей машине запускалось только на Artix с Hyprland (`README.md`); остальные системы
+  и открытый чек-лист — `docs/linux.md`.
+- **Подписи.** Сертификата нет: в `electron-builder.yml` стоит `identity: '-'` — ad-hoc подпись, которой бандл
+  запечатан (иначе Gatekeeper сказал бы «is damaged», и обойти это можно только из терминала), но которую
+  никому не выдали. macOS поэтому покажет «Apple could not verify…» — один раз через Privacy & Security →
+  Open Anyway, — Windows — SmartScreen. Совсем без предупреждений — только Developer ID с нотаризацией и
+  включённым hardened runtime (комментарий в `electron-builder.yml:48-51`).
 - **DMG только под Apple Silicon** — раннер `macos-latest` arm64. `amneziawg-go` уже universal; для Intel-Mac нужен `--universal` у electron-builder.
   Поэтому и обновления на macOS — только на Apple Silicon.
 - **Проверки подписи обновлений в версиях до 0.7.7 включительно.** Они ставят установщик, проверив только сайт,
@@ -140,7 +175,7 @@ releases/blobs/<2 знака>/<sha256>.br                    ← общие дл
 ## Обновление на macOS
 
 Установщика нет — сайт отдаёт тот же `.dmg`, что перетаскивают в «Программы». Сделано по образцу Chrome
-(Keystone и его relauncher) и Squirrel.Mac, без подписи и нотаризации (`src/main/update/mac.ts`):
+(Keystone и его relauncher) и Squirrel.Mac, с ad-hoc подписью и без нотаризации (`src/main/update/mac.ts`):
 
 1. «Перезапустить и обновить»: образ монтируется (`hdiutil attach -nobrowse`), приложение из него
    проверяется (id и версия в `Info.plist`) и копируется `ditto` рядом со старым — `.SenAWG-<версия>.app` в той

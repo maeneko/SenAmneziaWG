@@ -107,6 +107,10 @@ npm run build:helper:mac     # resources/bin/awg-helper (universal, cgo — то
 npm run build:mac            # всё вместе + DMG
 ```
 
+DMG подписан ad-hoc (`identity: '-'` в `electron-builder.yml`), поэтому `hardenedRuntime` выключен — с
+ad-hoc подписью он ломает загрузку фреймворков Electron. `npm run dev` перед запуском так же подписывает
+`Electron.app` (`scripts/sign-dev-electron.mjs`): без этого системные уведомления в разработке не появляются.
+
 `npm run dev` по-прежнему спрашивает пароль на каждое подключение (`MacosScriptController`). Чтобы
 разрабатывать через службу: `SENAWG_MAC_SERVICE=1 npm run dev` — служба поставится из `resources/` проекта.
 

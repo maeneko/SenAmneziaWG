@@ -3,7 +3,7 @@
 
 - Конфиги всех поколений: обычный WireGuard, AmneziaWG legacy, 2.0, 3.0 и 3.1.
 - Несколько серверов, переключение одной кнопкой, статистика и журнал туннеля.
-- Маршрутизация (чип на главном экране): списки «Через VPN» и «В обход VPN», правила по порядку, как в Throne и в SenAWG для Android — [docs/routing.md](docs/routing.md).
+- Маршрутизация (чип на главном экране): списки «Через VPN» и «В обход VPN», правила по порядку, как в Throne и в SenAWG для Android; правила можно сохранить именованными наборами — «Конфигурация» внутри «Маршрутизации» — [docs/routing.md](docs/routing.md).
 - При полном туннеле на Windows весь трафик и DNS мимо VPN блокируются (WFP).
 - Linux — см. [docs/linux.md](docs/linux.md): реализовано, на настоящей машине пока проверялось только на
   Artix с Hyprland. Что нужно в системе — [ниже](#linux-что-нужно-в-системе).
@@ -90,17 +90,24 @@ senawg --maintenance
 Нужны Node 24 и Go (версия — в `helper/go.mod`).
 
 ```bash
-npm install          # заодно собирает движок под текущую систему (если есть Go)
+npm install          # заодно собирает хелпер и движок под текущую систему, если есть Go (на macOS — только движок)
 npm run dev          # приложение в режиме разработки
-npm run demo         # только интерфейс, в браузере: лаборатория состояний (/demo/lab.html)
+npm run demo         # только интерфейс, в браузере: http://localhost:5199/demo/lab.html
 npm test             # тесты (vitest)
 npm run typecheck
 (cd helper && go test ./...)
 
+npm run build        # typecheck + сборка бандла, без упаковки
 npm run build:mac    # dist/SenAWG-<версия>-<arch>.dmg      — только на macOS
 npm run build:win    # dist/SenAWG-<версия>-setup.exe (x64) — на Windows или macOS, wine не нужен
 npm run build:linux  # dist/SenAWG-<версия>-linux-x64.run — на Linux или macOS
 ```
+
+`npm run build` только проверяет типы и собирает бандл — файлы для `extraResources` он не готовит.
+Их кладут `build:awg` (macOS), `build:helper` (Windows), `build:helper:mac` и `build:helper:linux`;
+`build:mac`, `build:win` и `build:linux` вызывают нужные сами, а если запускать `electron-builder`
+вручную — сначала эти команды, иначе `resources/bin`, `resources/win` или `resources/linux` уедут пустыми.
+
 ## Лицензия
 
 [GNU GPL v3.0](LICENSE). Сторонние компоненты и их лицензии — [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
