@@ -19,7 +19,7 @@ body.pv {
   background: #738c99;
 }
 
-/* The app's window at its real size: 420 × 780, plus the title bar Windows draws around it. */
+/* The app's window at its real size: 420 × 880, plus the title bar Windows draws around it. */
 .pv-window {
   flex: none;
   overflow: hidden;
@@ -29,7 +29,7 @@ body.pv {
 }
 .pv-window .app {
   width: 420px;
-  height: 780px;
+  height: 880px;
 }
 .pv-title {
   display: flex;
