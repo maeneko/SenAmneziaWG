@@ -417,6 +417,10 @@
 
   /** The choice is made; from here the screen is the same one it has always been. */
   function enterWork(path) {
+    if (choiceSubBeforeNote !== null) {
+      introSub.textContent = choiceSubBeforeNote
+      choiceSubBeforeNote = null
+    }
     installPath = path
     setup.dataset.phase = 'work'
     setup.classList.add('ring-on') // the ring draws itself once, here
@@ -430,7 +434,7 @@
     if (!bridge) return rehearse()
     bridge.install(path, { desktopIcon: desktopIcon.checked }).then(
       function (result) {
-        if (result && result.cancelled) backToChoice()
+        if (result && result.cancelled) backToChoice('Права администратора не выданы — установка отменена.')
       },
       function (err) {
         // The call itself broke (not the install): still an ending the screen has to show.
@@ -443,16 +447,24 @@
   var choiceMadeOn = 'intro'
 
   /**
-   * The administrator prompt was declined: nothing was touched, so nothing is said either. The ring
-   * leaves the way it came, and the screen is the choice again, as if the button had not been pressed.
+   * The administrator prompt was declined: nothing was touched. The ring leaves the way it came and the
+   * screen is the choice again; the line under the heading says why it came back, or the press reads as a
+   * no-op.
    */
-  function backToChoice() {
+  /** The line the choice screen had before a note replaced it, so a second press shows the screen as it was. */
+  var choiceSubBeforeNote = null
+
+  function backToChoice(note) {
     clearTimers()
     setup.classList.add('ring-off')
     setup.dataset.phase = 'intro'
     delete setup.dataset.task
     document.title = (mode === 'update' && !installed ? 'Обновление' : 'Установка') + ' SenAWG'
     showPanel(choiceMadeOn)
+    if (note) {
+      choiceSubBeforeNote = introSub.textContent
+      introSub.textContent = note
+    }
     after(cssMs('--t-fade'), function () {
       setup.classList.remove('ring-on', 'ring-off')
       setLabels(INSTALL_STEPS)
