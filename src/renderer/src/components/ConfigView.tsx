@@ -175,23 +175,33 @@ function droppedFile(raw: string): DroppedFile {
   return { text: raw }
 }
 
-const EMPTY_RULES: RuleDraft = { through: '', bypass: '', block: '' }
+const EMPTY_RULES: RuleDraft = { through: [], bypass: [], block: [] }
+
+const sameList = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((value, i) => value === b[i])
 
 const sameRules = (a: RuleDraft, b: RuleDraft): boolean =>
-  a.through === b.through && a.bypass === b.bypass && a.block === b.block
+  sameList(a.through, b.through) && sameList(a.bypass, b.bypass) && sameList(a.block, b.block)
 
-/** One group of the rules as a field: its sites one per line, as they were typed. */
-function listText(value: unknown): string {
-  if (!isRecord(value) || !Array.isArray(value.sites)) return ''
-  return value.sites.filter((line): line is string => typeof line === 'string').join('\n')
-}
-
-/** The lines of a field that count: blanks and whole-line comments are not sites. */
-const countSites = (text: string): number =>
-  text.split(/\r?\n/).filter((line) => {
+/**
+ * One group of the rules as the list shows it: its sites, then its programs as the `processName:` lines they are
+ * kept as — the editor draws a line per entry, and a program is one of them.
+ */
+function listEntries(value: unknown): string[] {
+  if (!isRecord(value)) return []
+  const lines: string[] = []
+  const linesOf = (raw: unknown): string[] =>
+    Array.isArray(raw) ? raw.filter((line): line is string => typeof line === 'string') : []
+  for (const line of linesOf(value.sites)) {
     const trimmed = line.trim()
-    return trimmed !== '' && !trimmed.startsWith('#')
-  }).length
+    if (trimmed !== '' && !trimmed.startsWith('#')) lines.push(trimmed)
+  }
+  for (const app of linesOf(value.apps)) {
+    const name = app.trim()
+    if (name !== '') lines.push(`processName:${name}`)
+  }
+  return lines
+}
 
 /** «12 сайтов», «3 сайта», «1 сайт»: the summary counts the way the chip does. The space is unbreakable, so a
  *  count never ends a line with a lone «сайта» — the summary wraps between its entries instead. */
@@ -249,10 +259,10 @@ function advancedRules(json: string): number {
 function draftOfRouting(routing: unknown): RuleDraft {
   if (!isRecord(routing)) return EMPTY_RULES
   if (routing.mode === 'lists') {
-    return { through: listText(routing.through), bypass: listText(routing.bypass), block: listText(routing.block) }
+    return { through: listEntries(routing.through), bypass: listEntries(routing.bypass), block: listEntries(routing.block) }
   }
   if (routing.mode === 'simple' && isRecord(routing.simple)) {
-    const sites = listText(routing.simple)
+    const sites = listEntries(routing.simple)
     if (routing.simple.kind === 'only') return { ...EMPTY_RULES, through: sites }
     if (routing.simple.kind === 'except') return { ...EMPTY_RULES, bypass: sites }
     if (routing.simple.kind === 'block') return { ...EMPTY_RULES, block: sites }
@@ -283,61 +293,68 @@ function onAdvancedRules(json: string): boolean {
 }
 
 /**
- * The lines of one field as the rules keep them: trimmed, blanks and `#…` dropped, a pasted link taken as its site.
- * A line that is neither a rule nor a site is refused here, by itself — this is a list of sites, not the JSON
- * editor, so it is never a line and a column.
+ * The entries of one list as the rules keep them: trimmed, blanks and `#…` dropped, a pasted link taken as its site.
+ * A `processName:` entry is a program, and goes to the list's `apps` where the entry is drawn as one. An entry that
+ * is neither a rule nor a site is refused here, by itself — this is a list of sites, not the JSON editor, so it is
+ * never a line and a column.
  */
-function ruleLines(text: string): { lines: string[] } | { error: string } {
+function ruleLines(values: readonly string[], takeApps: boolean): { lines: string[]; apps: string[] } | { error: string } {
   const lines: string[] = []
-  for (const raw of text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== '' && !line.startsWith('#'))) {
-    // A prefix (`suffix:`, `ip:`) belongs to «Продвинутый», and a bare site is a `suffix:` line the helper adds.
-    if (!parseRoutingLine(raw).error) {
-      lines.push(raw)
+  const apps: string[] = []
+  for (const raw of values) {
+    const line = raw.trim()
+    if (!line || line.startsWith('#')) continue
+    const parsed = parseRoutingLine(line)
+    if (parsed.rule) {
+      if (takeApps && parsed.rule.kind === 'processName') {
+        apps.push(parsed.rule.value)
+        continue
+      }
+      lines.push(line)
       continue
     }
-    const { sites, errors } = parseSites(raw)
-    if (errors.length || sites.length === 0) return { error: `Не похоже на сайт: «${raw}»` }
+    // A bare site that the rules read as one (a link, a site with a path): its site is what is kept.
+    const { sites, errors } = parseSites(line)
+    if (errors.length || sites.length === 0) return { error: `Не похоже на сайт: «${line}»` }
     lines.push(...sites)
   }
-  return { lines }
+  return { lines, apps }
 }
 
 /**
  * The rules «Применить» writes: the fields made `lists`, every other part of the rules kept as the file has it
- * (the name, «Всё остальное», the advanced rules and the groups' programs). «Блокировать» is only rewritten while
- * its field is on screen, so a block list that came from «Продвинутый» is never dropped by a silent edit here.
+ * (the name, «Всё остальное», the advanced rules). «Блокировать» is only rewritten while its field is on screen, so
+ * a block list that came from «Продвинутый» is never dropped by a silent edit here.
  * `base` is the rules a file brought into «Простой»: they are what the fields are laid over, so the file's ordered
- * rules and programs survive the write; without one, the settings file's own rules are the base.
+ * rules survive the write; without one, the settings file's own rules are the base.
  */
 function rulesJson(json: string, rules: RuleDraft, withBlock: boolean, base: Record<string, unknown> | null): { json: string } | { error: string } {
   const found = rulesIn(json)
   if (!found) return { error: 'Не удалось прочитать файл настроек' }
   const source = base ?? found.routing
-  const through = ruleLines(rules.through)
+  const through = ruleLines(rules.through, true)
   if ('error' in through) return through
-  const bypass = ruleLines(rules.bypass)
+  const bypass = ruleLines(rules.bypass, true)
   if ('error' in bypass) return bypass
   let block = blockedSitesOf(source)
   if (withBlock) {
-    const edited = ruleLines(rules.block)
+    const edited = ruleLines(rules.block, false)
     if ('error' in edited) return edited
     block = edited.lines
   }
-  const apps = (group: unknown): string[] =>
-    isRecord(group) && Array.isArray(group.apps) ? group.apps.filter((name): name is string => typeof name === 'string') : []
   const merged = withRouting(json, {
     ...source,
     mode: 'lists',
-    through: { sites: through.lines, apps: apps(source.through) },
-    bypass: { sites: bypass.lines, apps: apps(source.bypass) },
+    through: { sites: through.lines, apps: through.apps },
+    bypass: { sites: bypass.lines, apps: bypass.apps },
     block: { sites: block }
   })
   return merged === null ? { error: 'Не удалось прочитать файл настроек' } : { json: merged }
 }
 
-/** Whether any of the three fields holds a line that counts: blanks and whole-line comments do not. */
+/** Whether any of the three lists holds an entry: the draft never keeps a blank one. */
 const hasSites = (rules: RuleDraft): boolean =>
-  countSites(rules.through) > 0 || countSites(rules.bypass) > 0 || countSites(rules.block) > 0
+  rules.through.length > 0 || rules.bypass.length > 0 || rules.block.length > 0
 
 /**
  * A set's rules as its own editor writes them: the three lists laid over the set's rules, everything else kept —
@@ -463,9 +480,9 @@ export function ConfigView({ initialMode = 'simple', onRouting, onModeChange }: 
   /** The editor's own changes — the name too, when it is a set's — and whether closing it would throw anything away. */
   const rulesDirty = !sameRules(rules, rulesBase) || (rulesSet !== null && rulesName.trim() !== rulesSet.from)
   /** «Блокировать» stands only while there is something blocked — but a set's editor always shows all three. */
-  const showBlock = rulesSet !== null || rulesBase.block.trim() !== '' || rules.block.trim() !== ''
+  const showBlock = rulesSet !== null || rulesBase.block.length > 0 || rules.block.length > 0
   /** The same for the form under the sets: the rules in force, or what has been typed into it, say. */
-  const newBlockShown = loadedRules.block.trim() !== '' || newRules.block.trim() !== ''
+  const newBlockShown = loadedRules.block.length > 0 || newRules.block.length > 0
   /** The file brought rules in order: the fields cannot hold them, but «Применить» keeps them in the settings. */
   const rulesKept = rulesFile !== null && Array.isArray(rulesFile.rules) && rulesFile.rules.length > 0
   /** Advanced rules in force: the note in the editor says its «Применить» would put lists there instead. */
@@ -836,8 +853,8 @@ export function ConfigView({ initialMode = 'simple', onRouting, onModeChange }: 
     }
   }, [])
 
-  /** One field of the rules editor: the sentence of the last attempt goes as soon as the text changes. */
-  const setRule = (key: keyof RuleDraft, value: string): void => {
+  /** One list of the rules editor: the sentence of the last attempt goes as soon as the values change. */
+  const setRule = (key: keyof RuleDraft, value: string[]): void => {
     setRulesProblem(null)
     setRules((cur) => ({ ...cur, [key]: value }))
   }
@@ -1057,8 +1074,8 @@ export function ConfigView({ initialMode = 'simple', onRouting, onModeChange }: 
     closeSave()
   }
 
-  /** The form's own field: a refusal of the last attempt goes as soon as the text changes. */
-  const setNewRule = (key: keyof RuleDraft, value: string): void => {
+  /** The form's own list: a refusal of the last attempt goes as soon as the values change. */
+  const setNewRule = (key: keyof RuleDraft, value: string[]): void => {
     setNewRulesProblem(null)
     setNewRules((cur) => ({ ...cur, [key]: value }))
   }
