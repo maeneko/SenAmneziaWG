@@ -933,6 +933,9 @@ function registerIpc(): void {
       typeof json === 'string' ? json : ''
     )
   )
+  handle(IPC.configProfileCreate, (_e, name: unknown, json: unknown) =>
+    config.configProfileCreate(typeof name === 'string' ? name : '', typeof json === 'string' ? json : '')
+  )
   handle(IPC.renameConfigProfile, (_e, from: unknown, to: unknown) =>
     config.renameConfigProfile(typeof from === 'string' ? from : '', typeof to === 'string' ? to : '')
   )

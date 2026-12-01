@@ -437,6 +437,8 @@ export interface AwgApi {
   applyConfigProfile(name: string): Promise<ConfigResult>
   /** Replaces the set's routing with `json`, renames it if `to` differs, and makes it the one in force. */
   configProfileSet(from: string, to: string, json: string): Promise<ConfigResult>
+  /** A new set named `name` from `json`, which becomes the routing in force. */
+  configProfileCreate(name: string, json: string): Promise<ConfigResult>
   renameConfigProfile(from: string, to: string): Promise<ConfigResult>
   /** Removes a set; the routing in use stays as it is. */
   deleteConfigProfile(name: string): Promise<ConfigResult>
@@ -711,6 +713,7 @@ export const IPC = {
   saveConfigProfile: 'config:profile-save',
   applyConfigProfile: 'config:profile-apply',
   configProfileSet: 'config:profile-set',
+  configProfileCreate: 'config:profile-create',
   renameConfigProfile: 'config:profile-rename',
   deleteConfigProfile: 'config:profile-delete',
   configProfileClear: 'config:profile-clear',

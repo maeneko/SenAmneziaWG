@@ -104,6 +104,7 @@ const api: AwgApi = {
   saveConfigProfile: (name) => ipcRenderer.invoke(IPC.saveConfigProfile, name),
   applyConfigProfile: (name) => ipcRenderer.invoke(IPC.applyConfigProfile, name),
   configProfileSet: (from, to, json) => ipcRenderer.invoke(IPC.configProfileSet, from, to, json),
+  configProfileCreate: (name, json) => ipcRenderer.invoke(IPC.configProfileCreate, name, json),
   renameConfigProfile: (from, to) => ipcRenderer.invoke(IPC.renameConfigProfile, from, to),
   deleteConfigProfile: (name) => ipcRenderer.invoke(IPC.deleteConfigProfile, name),
   configProfileClear: () => ipcRenderer.invoke(IPC.configProfileClear),

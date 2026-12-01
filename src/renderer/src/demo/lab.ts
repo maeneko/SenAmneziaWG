@@ -1236,6 +1236,30 @@ const api: AwgApi = {
     tellLab()
     return { ok: true }
   },
+  // A new set written in the editor: its text is named, becomes the rules in force, and is kept as the set it came
+  // from. The refusals are the main process's, word for word.
+  configProfileCreate: async (name, json) => {
+    await wait(450)
+    const clean = name.trim()
+    if (!clean) return { ok: false, error: 'Введите имя набора' }
+    if (clean.length > 40) return { ok: false, error: 'Имя набора длиннее 40 символов' }
+    if (configSets.some((item) => item.name === clean)) return { ok: false, error: 'Набор с таким именем уже есть' }
+    let routing: unknown
+    try {
+      routing = JSON.parse(json)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      return { ok: false, error: 'Не удалось разобрать JSON — проверьте запятые и кавычки', ...jsonPosition(json, message) }
+    }
+    if (!routing || typeof routing !== 'object' || Array.isArray(routing)) {
+      return { ok: false, error: 'Правила маршрутизации должны быть объектом JSON' }
+    }
+    configSettings = { ...configSettings, routing }
+    configSets = [...configSets, { name: clean, savedAt: Date.now(), settings: { ...configSettings } }]
+    configActive = clean
+    tellLab()
+    return { ok: true }
+  },
   // «Сохранить» in a set's editor: the set's rules are replaced, the name may change with them, and the set becomes
   // the one in force. A broken text is named by line and column, as the main process names it.
   configProfileSet: async (from, to, json) => {

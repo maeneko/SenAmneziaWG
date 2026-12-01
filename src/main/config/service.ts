@@ -276,6 +276,38 @@ export class ConfigService {
     }
   }
 
+  /**
+   * A new set written in the rules editor: its text is validated and becomes the routing in force through the same
+   * backup and write path as «Применить», and is then kept as the set it came from. Nothing is written until the
+   * name, the text and the rules have all been accepted.
+   */
+  configProfileCreate(name: string, json: string): ConfigResult {
+    const problem = profileNameError(name)
+    if (problem) return { ok: false, error: problem }
+    const clean = profileName(name)
+    const profiles = this.profiles()
+    if (profiles.items.some((item) => item.name === clean)) return { ok: false, error: DUPLICATE_PROFILE }
+    const parsed = parseJson(typeof json === 'string' ? json : '')
+    if (!parsed.ok) return parsed
+    if (!isRecord(parsed.value)) return { ok: false, error: NOT_OBJECT }
+    const routing = sanitizeRouting(parsed.value)
+    if (!routing) return { ok: false, error: REFUSED }
+    try {
+      const base = this.rawSettings() ?? (this.deps.load() as unknown as Record<string, unknown>)
+      this.backup()
+      this.deps.write({ ...base, routing })
+      const items = [
+        ...profiles.items,
+        { name: clean, savedAt: this.now(), routing: routing as unknown as Record<string, unknown> }
+      ]
+      writeProfiles(this.deps.dir, { active: clean, items })
+      this.deps.changed?.()
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: `Не удалось сохранить набор: ${sentence(err)}` }
+    }
+  }
+
   renameConfigProfile(from: string, to: string): ConfigResult {
     const problem = profileNameError(to)
     if (problem) return { ok: false, error: problem }

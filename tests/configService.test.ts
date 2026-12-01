@@ -12,7 +12,7 @@ vi.mock('electron', () => ({ app: { getPath: () => env.userData } }))
 const { ConfigService, bundleFileName } = await import('../src/main/config/service')
 const { DUPLICATE_PROFILE, profilesPath } = await import('../src/main/config/profiles')
 const { loadSettings, settingsPath, writeSettings, writeSettingsFile } = await import('../src/main/settings')
-const { MAX_ADVANCED_RULES, ROUTING_DEFAULTS, sanitizeRouting } = await import('../src/shared/routingRules')
+const { MAX_ADVANCED_RULES, MAX_ROUTING_RULES, ROUTING_DEFAULTS, sanitizeRouting } = await import('../src/shared/routingRules')
 
 const NOW = new Date(2026, 10, 22, 10, 30, 0).getTime()
 /** The old, whole-settings file: must be ignored, never migrated or deleted. */
@@ -400,6 +400,92 @@ describe('configProfileSet', () => {
     const later = new ConfigService({ dir: env.userData, load: loadSettings, write: writeSettingsFile, now: () => NOW + 1000 })
     expect(later.configProfileSet('Игра', 'Игра', JSON.stringify(NEXT))).toEqual({ ok: true })
     expect(later.configState().profiles[0].savedAt).toBe(NOW + 1000)
+  })
+})
+
+describe('configProfileCreate', () => {
+  const NEXT: RoutingSettings = { ...ROUTING, name: 'Новый', bypass: { sites: ['suffix:created.example'], apps: [] } }
+
+  it('writes the new rules live and keeps them as a new active set', () => {
+    const config = service()
+    config.saveConfigProfile('Игра')
+    const before = settingsOnDisk()
+    const previous = readFileSync(settingsPath(), 'utf8')
+
+    expect(config.configProfileCreate('  Новое  ', JSON.stringify(NEXT))).toEqual({ ok: true })
+
+    expect(settingsOnDisk().routing).toEqual(NEXT)
+    expect(withoutRouting(settingsOnDisk())).toEqual(withoutRouting(before))
+    expect(settingsOnDisk().futureKey).toEqual({ keep: [1, 2] })
+    expect(readFileSync(`${settingsPath()}.bak`, 'utf8')).toBe(previous)
+
+    const state = config.configState()
+    expect(state.profiles.map((p) => p.name)).toEqual(['Игра', 'Новое'])
+    expect(state.profiles[1].json).toBe(JSON.stringify(NEXT, null, 2))
+    expect(state.profiles[1].savedAt).toBe(NOW)
+    expect(state.active).toBe('Новое')
+    expect(profileFile().active).toBe('Новое')
+    expect(profileFile().items[1].routing).toEqual(clean(NEXT))
+  })
+
+  it('refuses a duplicate or an invalid name and writes nothing', () => {
+    const config = service()
+    config.saveConfigProfile('Игра')
+    const previous = readFileSync(settingsPath(), 'utf8')
+    const profilesBefore = readFileSync(profilesPath(env.userData), 'utf8')
+    const hadBackup = existsSync(`${settingsPath()}.bak`)
+
+    expect(config.configProfileCreate(' Игра ', JSON.stringify(NEXT))).toEqual({ ok: false, error: DUPLICATE_PROFILE })
+    expect(config.configProfileCreate('   ', JSON.stringify(NEXT))).toEqual({ ok: false, error: 'Введите имя набора' })
+
+    expect(readFileSync(settingsPath(), 'utf8')).toBe(previous)
+    expect(readFileSync(profilesPath(env.userData), 'utf8')).toBe(profilesBefore)
+    expect(existsSync(`${settingsPath()}.bak`)).toBe(hadBackup)
+  })
+
+  it('points at the line and column of broken JSON and writes nothing', () => {
+    const previous = readFileSync(settingsPath(), 'utf8')
+    const result = service().configProfileCreate('Новое', '{\n  "mode": "simple",\n  "bad": ,\n}')
+    expect(result.ok).toBe(false)
+    expect(result.line).toBe(3)
+    expect(result.column).toBe(10)
+    expect(readFileSync(settingsPath(), 'utf8')).toBe(previous)
+    expect(existsSync(profilesPath(env.userData))).toBe(false)
+    expect(existsSync(`${settingsPath()}.bak`)).toBe(false)
+  })
+
+  it('takes nothing but an object', () => {
+    const config = service()
+    const previous = readFileSync(settingsPath(), 'utf8')
+    for (const text of ['[1, 2]', '"rules"', '42', 'null']) {
+      expect(config.configProfileCreate('Новое', text)).toEqual({
+        ok: false,
+        error: 'Правила маршрутизации должны быть объектом JSON'
+      })
+    }
+    expect(readFileSync(settingsPath(), 'utf8')).toBe(previous)
+    expect(existsSync(profilesPath(env.userData))).toBe(false)
+  })
+
+  it('refuses rules the sanitiser rejects, over the limits or not parseable, and writes nothing', () => {
+    const config = service()
+    const previous = readFileSync(settingsPath(), 'utf8')
+
+    const many = Array.from({ length: MAX_ROUTING_RULES + 1 }, (_, i) => `s${i}.example`)
+    const overLimit = config.configProfileCreate('Новое', JSON.stringify({ ...ROUTING, through: { sites: many, apps: [] } }))
+    expect(overLimit.ok).toBe(false)
+    expect(overLimit.error).toContain('не прошли проверку')
+
+    const unparseable = config.configProfileCreate(
+      'Новое',
+      JSON.stringify({ ...ROUTING, through: { sites: ['nonsense:1.2.3.4'], apps: [] } })
+    )
+    expect(unparseable.ok).toBe(false)
+    expect(unparseable.error).toContain('не прошли проверку')
+
+    expect(readFileSync(settingsPath(), 'utf8')).toBe(previous)
+    expect(existsSync(profilesPath(env.userData))).toBe(false)
+    expect(existsSync(`${settingsPath()}.bak`)).toBe(false)
   })
 })
 
