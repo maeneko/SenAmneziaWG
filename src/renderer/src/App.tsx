@@ -14,7 +14,7 @@ import { KeyView } from './components/KeyView'
 import { ProfileView } from './components/ProfileView'
 import { Notices, useNotices } from './components/Notices'
 import { RoutingEditor, useRoutingOptions } from './components/RoutingEditor'
-import { RoutingActiveCard } from './components/RoutingActiveCard'
+import { RoutingActiveCard, RoutingLocked } from './components/RoutingActiveCard'
 import { UpdatePill, useUpdateState } from './components/UpdateCard'
 import { ErrorText } from './components/ErrorText'
 import {
@@ -918,7 +918,11 @@ export default function App(): React.JSX.Element {
           {/* The rules keep their own state while the file page stands: the page is hidden, not unmounted.
               A set in force takes the editor's place: its card stands where the rules were, and the way into
               «Конфигурация» — where a set is changed — is the card's own button. */}
-          <div className="route-rules" hidden={splitConfig}>
+          {/* With the tunnel up the rules wait for the next connection: one plate over the whole face of the
+              dialog — the card of a set or the free editor — and both read-only. It is the page's own plate too,
+              so a set and a hand-made list say the same thing. */}
+          <div className={`route-rules${connectedNow !== null ? ' route-rules-locked' : ''}`} hidden={splitConfig}>
+            {connectedNow !== null && <RoutingLocked />}
             {showSet ? (
               <>
                 <p className="route-set-lead">Какие сайты и приложения идут через VPN, а какие напрямую.</p>
@@ -938,6 +942,7 @@ export default function App(): React.JSX.Element {
                   onChange={setUi}
                   idPrefix="home-routing"
                   caps={routingOptions?.caps ?? { process: false, ruleset: false }}
+                  locked={connectedNow !== null}
                 />
               </>
             )}

@@ -63,12 +63,18 @@ type Edit = (change: (r: RoutingSettings) => RoutingSettings) => void
  * Android under the ring; Настройки have none. What is typed is kept as typed; it is saved only while every line parses, so a half-typed
  * line never reaches the helper.
  */
-export function RoutingEditor({ settings, onChange, idPrefix, caps }: {
+export function RoutingEditor({ settings, onChange, idPrefix, caps, locked = false }: {
   settings: UiSettings
   onChange: (patch: Partial<UiSettings>) => void
   /** The ids of the editor's fields are made from it. */
   idPrefix: string
   caps: RoutingCapabilities
+  /**
+   * The tunnel is up: the rules reach it only on the next connection, so they are shown and not changed — the
+   * fields are read-only, buttons off, and nothing goes to `onChange` (and so nothing to the file). Looking
+   * around — the two lists, «Продвинутые» — still works: a switch between views writes nothing.
+   */
+  locked?: boolean
 }): React.JSX.Element {
   const [draft, setDraft] = useState<RoutingSettings>(settings.routing)
   const [open, setOpen] = useState(false)
@@ -77,7 +83,10 @@ export function RoutingEditor({ settings, onChange, idPrefix, caps }: {
   const rulesOn = draft.mode === 'rules'
   const inert = inertRouting(resolveRouting(draft, caps))
 
+  // The one funnel every change goes through: with the tunnel up it takes nothing, so neither the draft nor the
+  // file moves — the fields are shut as well, this is the door behind them.
   const edit: Edit = (change) => {
+    if (locked) return
     const next = change(draft)
     setDraft(next)
     const clean = sanitizeRouting(next)
@@ -96,7 +105,7 @@ export function RoutingEditor({ settings, onChange, idPrefix, caps }: {
       {!open ? (
         <div className="dns-fields">
           {rulesOn && <p className="form-error">Сейчас действуют продвинутые правила, эти списки не применяются. Выключить их — в «Продвинутых».</p>}
-          <ListTabs draft={draft} edit={edit} idPrefix={idPrefix} caps={caps} off={rulesOn} />
+          <ListTabs draft={draft} edit={edit} idPrefix={idPrefix} caps={caps} off={rulesOn} locked={locked} />
         </div>
       ) : (
         <div className="dns-fields">
@@ -104,14 +113,18 @@ export function RoutingEditor({ settings, onChange, idPrefix, caps }: {
             Списки
           </Button>
           <label className="choice sl">
-            <Switch checked={rulesOn} onChange={(on) => edit((r) => (on ? asAdvanced(r) : asLists(r)))} />
+            <Switch
+              checked={rulesOn}
+              disabled={locked}
+              onChange={(on) => edit((r) => (on ? asAdvanced(r) : asLists(r)))}
+            />
             <span className="choice-text">
               <span>Использовать продвинутые правила</span>
               <span className="hint">{rulesOn ? 'Списки сейчас не действуют' : 'Сейчас действуют списки, а не правила'}</span>
             </span>
           </label>
           {/* Off: the rules the switch would put in force, dimmed; with the lists in force, the ones they would start from. */}
-          <AdvancedRules draft={asAdvanced(draft)} edit={(change) => edit((r) => change(asAdvanced(r)))} idPrefix={idPrefix} caps={caps} off={!rulesOn} />
+          <AdvancedRules draft={asAdvanced(draft)} edit={(change) => edit((r) => change(asAdvanced(r)))} idPrefix={idPrefix} caps={caps} off={!rulesOn} locked={locked} />
         </div>
       )}
 
@@ -152,6 +165,8 @@ interface PartProps {
   caps: RoutingCapabilities
   /** Not in force: shown dimmed, not changed. */
   off: boolean
+  /** The tunnel is up: read and copied, never written. */
+  locked: boolean
 }
 
 /** What to say under a group of lines: the first error, else what will not be applied here, else a count. */
@@ -180,7 +195,7 @@ const splitLines = (text: string): string[] => text.split('\n')
  * the first change turns «Простой» into them. A block list, which only the rules start, is shown under them while it
  * has lines. On Linux the programs of a list are a list of their own under its sites.
  */
-function ListTabs({ draft, edit, idPrefix, caps, off }: PartProps): React.JSX.Element {
+function ListTabs({ draft, edit, idPrefix, caps, off, locked }: PartProps): React.JSX.Element {
   const [tab, setTab] = useState<'proxy' | 'direct'>('proxy')
   const shown = asLists(draft)
   const current = TABS.find((t) => t.key === tab) ?? TABS[0]
@@ -233,6 +248,7 @@ function ListTabs({ draft, edit, idPrefix, caps, off }: PartProps): React.JSX.El
             spellCheck={false}
             placeholder={current.placeholder}
             value={sites}
+            readOnly={locked}
             aria-invalid={note.error || undefined}
             aria-describedby={`${id}-note`}
             onChange={(e) => setList({ sites: splitLines(e.target.value) })}
@@ -242,7 +258,9 @@ function ListTabs({ draft, edit, idPrefix, caps, off }: PartProps): React.JSX.El
           </span>
         </label>
 
-        {caps.process && <Programs key={tab} apps={apps} idPrefix={id} onChange={(next) => setList({ apps: next })} />}
+        {caps.process && (
+          <Programs key={tab} apps={apps} idPrefix={id} locked={locked} onChange={(next) => setList({ apps: next })} />
+        )}
 
         {shown.block.sites.some((line) => line.trim() !== '') && (
           <label className="field" htmlFor={`${idPrefix}-block`}>
@@ -255,13 +273,14 @@ function ListTabs({ draft, edit, idPrefix, caps, off }: PartProps): React.JSX.El
               autoCapitalize="off"
               spellCheck={false}
               value={shown.block.sites.join('\n')}
+              readOnly={locked}
               onChange={(e) => change((r) => ({ ...r, block: { sites: splitLines(e.target.value) } }))}
             />
             <span className="hint">{linesNote(shown.block.sites, 'block', caps, '').text}</span>
           </label>
         )}
 
-        <Final idPrefix={`${idPrefix}-lists`} value={shown.final} onChange={(final) => change((r) => ({ ...r, final }))} />
+        <Final idPrefix={`${idPrefix}-lists`} value={shown.final} locked={locked} onChange={(final) => change((r) => ({ ...r, final }))} />
         {total > MAX_ROUTING_RULES && <span className="form-error">Не больше {MAX_ROUTING_RULES} правил на все списки</span>}
       </fieldset>
     </>
@@ -269,11 +288,16 @@ function ListTabs({ draft, edit, idPrefix, caps, off }: PartProps): React.JSX.El
 }
 
 /** Linux: the programs of a list, by the name of their executable, each with a way to take it off. */
-function Programs({ apps, idPrefix, onChange }: { apps: string[]; idPrefix: string; onChange: (apps: string[]) => void }): React.JSX.Element {
+function Programs({ apps, idPrefix, locked, onChange }: {
+  apps: string[]
+  idPrefix: string
+  locked: boolean
+  onChange: (apps: string[]) => void
+}): React.JSX.Element {
   const [name, setName] = useState('')
   const typed = name.trim()
   const add = (): void => {
-    if (!typed || /\s/.test(typed)) return
+    if (locked || !typed || /\s/.test(typed)) return
     if (!apps.includes(typed)) onChange([...apps, typed])
     setName('')
   }
@@ -285,7 +309,7 @@ function Programs({ apps, idPrefix, onChange }: { apps: string[]; idPrefix: stri
           {apps.map((a) => (
             <li key={a} className="routing-app">
               <span className="mono">{a}</span>
-              <IconButton icon="close" label={`Убрать ${a}`} onClick={() => onChange(apps.filter((x) => x !== a))} />
+              <IconButton icon="close" label={`Убрать ${a}`} disabled={locked} onClick={() => onChange(apps.filter((x) => x !== a))} />
             </li>
           ))}
         </ul>
@@ -298,6 +322,7 @@ function Programs({ apps, idPrefix, onChange }: { apps: string[]; idPrefix: stri
           spellCheck={false}
           placeholder="telegram-desktop"
           value={name}
+          readOnly={locked}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
@@ -306,7 +331,7 @@ function Programs({ apps, idPrefix, onChange }: { apps: string[]; idPrefix: stri
             }
           }}
         />
-        <Button variant="tonal" icon="plus" disabled={!typed || /\s/.test(typed)} onClick={add}>
+        <Button variant="tonal" icon="plus" disabled={locked || !typed || /\s/.test(typed)} onClick={add}>
           Добавить
         </Button>
       </div>
@@ -320,7 +345,12 @@ function Programs({ apps, idPrefix, onChange }: { apps: string[]; idPrefix: stri
  * chosen one on the tonal ground of the tabs' own seg. The radios stay native: arrows walk the halves and fire
  * the change, Tab enters the group once, and the ring shows on the half that holds the focus.
  */
-function Final({ idPrefix, value, onChange }: { idPrefix: string; value: RoutingSettings['final']; onChange: (v: RoutingSettings['final']) => void }): React.JSX.Element {
+function Final({ idPrefix, value, locked, onChange }: {
+  idPrefix: string
+  value: RoutingSettings['final']
+  locked: boolean
+  onChange: (v: RoutingSettings['final']) => void
+}): React.JSX.Element {
   return (
     <div className="field" role="radiogroup" aria-labelledby={`${idPrefix}-final`}>
       <span id={`${idPrefix}-final`} className="field-label">Всё остальное</span>
@@ -333,6 +363,7 @@ function Final({ idPrefix, value, onChange }: { idPrefix: string; value: Routing
               name={`${idPrefix}-final`}
               value={f.value}
               checked={value === f.value}
+              disabled={locked}
               onChange={() => onChange(f.value)}
             />
             <span>{f.label}</span>
@@ -349,7 +380,7 @@ const FINALS: { value: RoutingSettings['final']; label: string }[] = [
 ]
 
 /** «Продвинутые»: rules in the user's order, each with its own action; the first match wins. */
-function AdvancedRules({ draft, edit, idPrefix, caps, off }: PartProps): React.JSX.Element {
+function AdvancedRules({ draft, edit, idPrefix, caps, off, locked }: PartProps): React.JSX.Element {
   const rules = draft.rules
   const set = (i: number, patch: Partial<AdvancedRule>): void => edit((r) => ({ ...r, rules: r.rules.map((x, j) => (j === i ? { ...x, ...patch } : x)) }))
   const move = (i: number, by: -1 | 1): void =>
@@ -358,15 +389,26 @@ function AdvancedRules({ draft, edit, idPrefix, caps, off }: PartProps): React.J
       ;[next[i], next[i + by]] = [next[i + by], next[i]]
       return { ...r, rules: next }
     })
-  const add = (): void => edit((r) => ({ ...r, rules: [...r.rules, { name: `Правило ${r.rules.length + 1}`, action: 'proxy', lines: [], enabled: true }] }))
+  const add = (): void => {
+    if (locked) return
+    edit((r) => ({ ...r, rules: [...r.rules, { name: `Правило ${r.rules.length + 1}`, action: 'proxy', lines: [], enabled: true }] }))
+  }
   const total = parseRouting(draft).rules.length
 
   return (
     <fieldset className={`routing-part${off ? ' routing-part-off' : ''}`} disabled={off}>
-      <Final idPrefix={`${idPrefix}-rules`} value={draft.final} onChange={(final) => edit((r) => ({ ...r, final }))} />
+      <Final idPrefix={`${idPrefix}-rules`} value={draft.final} locked={locked} onChange={(final) => edit((r) => ({ ...r, final }))} />
       <label className="field" htmlFor={`${idPrefix}-name`}>
         <span className="field-label">Название набора</span>
-        <input id={`${idPrefix}-name`} className="input" autoComplete="off" maxLength={MAX_ROUTING_NAME} value={draft.name} onChange={(e) => edit((r) => ({ ...r, name: e.target.value }))} />
+        <input
+          id={`${idPrefix}-name`}
+          className="input"
+          autoComplete="off"
+          maxLength={MAX_ROUTING_NAME}
+          value={draft.name}
+          readOnly={locked}
+          onChange={(e) => edit((r) => ({ ...r, name: e.target.value }))}
+        />
       </label>
       <p className="hint">Правила проверяются сверху вниз: первое подходящее решает.</p>
       {rules.length === 0 && <p className="hint">Правил пока нет.</p>}
@@ -376,18 +418,29 @@ function AdvancedRules({ draft, edit, idPrefix, caps, off }: PartProps): React.J
         return (
           <section key={i} className={`adv-rule${r.enabled ? '' : ' adv-rule-off'}`} aria-label={r.name}>
             <div className="adv-rule-head">
-              <Switch checked={r.enabled} aria-label={`Применять правило «${r.name}»`} onChange={(enabled) => set(i, { enabled })} />
+              <Switch
+                checked={r.enabled}
+                disabled={locked}
+                aria-label={`Применять правило «${r.name}»`}
+                onChange={(enabled) => set(i, { enabled })}
+              />
               <input
                 className="input adv-rule-name"
                 aria-label="Название правила"
                 autoComplete="off"
                 maxLength={MAX_ROUTING_NAME}
                 value={r.name}
+                readOnly={locked}
                 onChange={(e) => set(i, { name: e.target.value })}
               />
-              <IconButton icon="up" label="Выше" disabled={i === 0} onClick={() => move(i, -1)} />
-              <IconButton icon="down" label="Ниже" disabled={i === rules.length - 1} onClick={() => move(i, 1)} />
-              <IconButton icon="trash" label="Удалить правило" onClick={() => edit((x) => ({ ...x, rules: x.rules.filter((_, j) => j !== i) }))} />
+              <IconButton icon="up" label="Выше" disabled={locked || i === 0} onClick={() => move(i, -1)} />
+              <IconButton icon="down" label="Ниже" disabled={locked || i === rules.length - 1} onClick={() => move(i, 1)} />
+              <IconButton
+                icon="trash"
+                label="Удалить правило"
+                disabled={locked}
+                onClick={() => edit((x) => ({ ...x, rules: x.rules.filter((_, j) => j !== i) }))}
+              />
             </div>
             <div className="seg adv-rule-seg" role="radiogroup" aria-label={`Действие правила «${r.name}»`}>
               {ACTIONS.map((a) => (
@@ -396,6 +449,7 @@ function AdvancedRules({ draft, edit, idPrefix, caps, off }: PartProps): React.J
                   type="button"
                   role="radio"
                   aria-checked={r.action === a.value}
+                  disabled={locked}
                   className={`seg-btn sl${r.action === a.value ? ' seg-btn-active' : ''}`}
                   onClick={() => set(i, { action: a.value })}
                 >
@@ -415,6 +469,7 @@ function AdvancedRules({ draft, edit, idPrefix, caps, off }: PartProps): React.J
               aria-invalid={note.error || undefined}
               aria-describedby={`${id}-note`}
               value={r.lines.join('\n')}
+              readOnly={locked}
               onChange={(e) => set(i, { lines: splitLines(e.target.value) })}
             />
             <span id={`${id}-note`} className={note.error ? 'form-error' : 'hint'}>
@@ -424,7 +479,7 @@ function AdvancedRules({ draft, edit, idPrefix, caps, off }: PartProps): React.J
         )
       })}
       {total > MAX_ROUTING_RULES && <span className="form-error">Не больше {MAX_ROUTING_RULES} условий на все правила</span>}
-      <Button className="dns-reset" variant="tonal" icon="plus" disabled={off || rules.length >= MAX_ADVANCED_RULES} onClick={add}>
+      <Button className="dns-reset" variant="tonal" icon="plus" disabled={off || locked || rules.length >= MAX_ADVANCED_RULES} onClick={add}>
         Добавить правило
       </Button>
     </fieldset>

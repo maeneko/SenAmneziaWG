@@ -3,20 +3,20 @@ import { Button, Icon } from './ui'
 
 /** The id the actions that cannot act point their `aria-describedby` at. */
 export const LOCKED_ID = 'route-locked'
-/**
- * Why the routing cannot be changed while the tunnel is up: one sentence, said wherever those actions stand —
- * «правила применяются при подключении», so a change made now would only reach the next one.
- */
-export const LOCKED_TEXT =
-  'VPN включён. Отключите его, чтобы изменить маршрутизацию: правила применяются при подключении.'
+/** What the plate says: one short line, and the why of it in the tooltip. */
+export const LOCKED_TEXT = 'Отключите VPN, чтобы изменить маршрутизацию.'
+/** Why the routing waits for the tunnel to go down: the same words wherever the actions stand. */
+export const LOCKED_HINT =
+  'Правила применяются при подключении: пока VPN включён, их можно посмотреть, но не изменить.'
 
 /**
- * The plate over a page whose actions are off while the tunnel is up: the app's own informing notice — the same
- * ground, the same row — with the mark and the sentence, and no action of its own.
+ * The plate over a page or a dialog whose actions are off while the tunnel is up: the app's own informing notice —
+ * the same ground, the same row — with the mark and the one line, and no action of its own. The whole of the why
+ * is in the tooltip, so the line stays a line.
  */
 export function RoutingLocked({ id = LOCKED_ID }: { id?: string }): React.JSX.Element {
   return (
-    <div className="notice notice-info route-locked" id={id} role="status">
+    <div className="notice notice-info route-locked" id={id} role="status" title={LOCKED_HINT}>
       <span className="route-locked-text">
         <Icon name="info" size={18} />
         <span>{LOCKED_TEXT}</span>
@@ -61,36 +61,34 @@ export function RoutingActiveCard({ name, summary, onConfigure, locked = false }
   }, [name])
 
   return (
-    <>
-      {locked && <RoutingLocked />}
-      {/* A pointer over a disabled button shows no tooltip in Chromium: the reason is on the card, which keeps its
-          own size and place whether the button can be pressed or not. */}
-      <div className="route-set-card" title={locked ? LOCKED_TEXT : undefined}>
-        <div className="route-set-head">
-          <span className="route-set-mark" aria-hidden="true">
-            <Icon name="sliders" size={22} />
-          </span>
-          <div className="route-set-title">
-            <p className="route-set-name" ref={nameEl} title={nameCut ? name : undefined}>
-              {name}
-            </p>
-            <p className="route-set-meta">{summary}</p>
-          </div>
+    /* A pointer over a disabled button shows no tooltip in Chromium: the why is on the card, which keeps its own
+       size and place whether the button can be pressed or not. The plate itself is the dialog's, above both
+       faces of it — the card and the free editor. */
+    <div className="route-set-card" title={locked ? LOCKED_HINT : undefined}>
+      <div className="route-set-head">
+        <span className="route-set-mark" aria-hidden="true">
+          <Icon name="sliders" size={22} />
+        </span>
+        <div className="route-set-title">
+          <p className="route-set-name" ref={nameEl} title={nameCut ? name : undefined}>
+            {name}
+          </p>
+          <p className="route-set-meta">{summary}</p>
         </div>
-        <Button
-          className="route-set-config"
-          variant="tonal"
-          icon="sliders"
-          block
-          disabled={locked}
-          aria-describedby={locked ? LOCKED_ID : undefined}
-          title={locked ? LOCKED_TEXT : undefined}
-          onClick={onConfigure}
-        >
-          Конфигурация
-        </Button>
-        <p className="route-set-note">Набор меняется только в «Конфигурации». Для ручной правки нажмите там «По умолчанию».</p>
       </div>
-    </>
+      <Button
+        className="route-set-config"
+        variant="tonal"
+        icon="sliders"
+        block
+        disabled={locked}
+        aria-describedby={locked ? LOCKED_ID : undefined}
+        title={locked ? LOCKED_HINT : undefined}
+        onClick={onConfigure}
+      >
+        Конфигурация
+      </Button>
+      <p className="route-set-note">Набор меняется только в «Конфигурации». Для ручной правки нажмите там «По умолчанию».</p>
+    </div>
   )
 }

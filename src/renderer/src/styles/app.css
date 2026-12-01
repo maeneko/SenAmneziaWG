@@ -6217,6 +6217,26 @@ html.fsw-bare-light {
 .route-set-card .btn {
   min-height: 48px;
 }
+/* The rules while the tunnel is up: read, selected and copied, never written. The text keeps its ink — a list is
+   still a list — and the buttons keep half of theirs: a disabled control at 0.38 reads broken inside a page that
+   is all ink, and nothing here offers a click. Switching views is not a change, so those stay live. */
+.route-rules-locked :is(.btn, .icon-btn, .seg-btn):disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.route-rules-locked .switch input:disabled ~ .switch-track {
+  opacity: 0.55;
+}
+.route-rules-locked .switch input:disabled,
+.route-rules-locked :is(textarea, input)[readonly] {
+  cursor: default;
+}
+/* «Всё остальное» with its radios off: the halves keep their words at half ink, so the choice reads as kept and
+   not as offered. */
+.route-rules-locked .seg-capsule-btn:has(input:disabled) {
+  opacity: 0.55;
+  cursor: default;
+}
 /* With the tunnel up the card's way in is off, and still read as the tonal button it is: a disabled control at
    0.38 fades into the card's own ground and reads broken, so it keeps its ground and takes the muted ink. */
 .route-set-card .btn:disabled {
@@ -6225,19 +6245,23 @@ html.fsw-bare-light {
   color: var(--on-surface-muted);
   cursor: default;
 }
-/* «VPN включён…»: the plate over a card or a page whose actions wait for the next connection. It is the app's
-   own informing notice — same ground, same row, same 13px — with the mark at the start of the sentence. */
+/* «Отключите VPN…»: the plate over a dialog or a page whose actions wait for the next connection. It is the app's
+   own informing notice — same ground, same radius, same 13px — with the mark at the start of its one line; the
+   whole of the why is in its tooltip. It carries no action of its own, so it keeps the same air on both sides and
+   a little more above and below: the sentence is what this plate is for. */
 .route-locked {
   align-items: flex-start;
+  padding: 12px 16px;
 }
 .route-locked-text {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  line-height: 1.35;
+  line-height: 1.4;
 }
 .route-locked-text > svg {
   flex: none;
+  /* The mark sits on the first line's centre, whatever the sentence wraps to. */
   margin-top: 1px;
 }
 .route-set-note {
