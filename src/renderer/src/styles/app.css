@@ -5294,27 +5294,22 @@ html.fsw-bare-light {
 .config-edit-panel[hidden] {
   display: none;
 }
-/* The editor: the numbers' rail and the text, one frame with one inside scroll each. Its height
-   follows the window, not the file — it is a dialog's page now, so the reserve counts the dialog's own
-   title and buttons, the name above the tabs and the tiles below the text. The line grid is 20px with
-   a 10px top padding: ConfigView counts on both (LINE, PAD_Y). The height is rounded down to whole
-   lines (2px of borders + 20px of the text's own padding above and below): the frame's edge meets a
-   whole line, and no glyph is cut in half by it. */
+/* The editor: the numbers' rail and the text, one frame with one inside scroll each. It takes whatever the
+   dialog leaves under the tiles — the dialog is one height on both tabs, so the text fills its half of a fixed
+   window instead of setting a height of its own. The line grid is 20px with a 10px top padding: ConfigView
+   counts on both (LINE, PAD_Y). The edge may cut a line in half while the text runs on; the short fade over it
+   is what says «scroll», and the text itself is never cut by an ellipsis. */
 .config-editor {
-  --config-editor-h: clamp(160px, calc(100vh - 520px), 400px);
   display: flex;
-  flex: none;
-  height: var(--config-editor-h);
-  height: calc(22px + round(down, var(--config-editor-h) - 22px, 20px));
+  flex: 1 1 auto;
+  /* Two lines of JSON are the least the frame keeps: the sentence of a refusal and the chip over the text take
+     the rest, and the tiles under them are never cut. */
+  min-height: 40px;
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--outline);
   border-radius: var(--radius-inner);
   background: var(--surface-bright);
-}
-/* The sentence of a refusal takes the room the text would have had: the buttons stay in reach. */
-.config-edit-panel-text:has(.config-problem) .config-editor {
-  --config-editor-h: clamp(120px, calc(100vh - 600px), 340px);
 }
 .config-editor:focus-within {
   border-color: var(--primary);
@@ -5507,32 +5502,54 @@ html.fsw-bare-light {
   font-weight: var(--weight-medium);
 }
 /* ── The editor's dialog ──
-   The name, the two tabs and the one draft under them, with the body taking the scroll — the title and the
-   «Отмена» stay where they were, so the way out is never below the fold. */
+   One window for both tabs: a height of its own that neither the three cards nor the text can change, so a
+   switch never moves it. The name and the tabs stand still at the top, «Отмена»/«Сохранить» at the bottom, and
+   what lies between belongs to the tab: the cards scroll, the text fills what is left and scrolls inside. */
 .config-edit {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+  min-height: 0;
 }
 .dialog:has(.config-edit) {
+  height: min(calc(100dvh - 32px), 760px);
   overflow: hidden;
 }
 .dialog:has(.config-edit) .dialog-step {
   flex: 1;
   min-height: 0;
 }
+/* The body is not a scroller of its own here: the tab under the name owns the scroll, so the name and the tabs
+   stay in place while a long list or a long text moves under them. */
 .dialog:has(.config-edit) .dialog-body {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
+  overflow: hidden;
 }
-/* One tab's body: a column of its own parts, as if they stood in the dialog directly. */
+/* One tab's body: a column that takes the rest of the dialog. */
 .config-edit-panel {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+  min-height: 0;
+}
+/* «Простой»: the cards are taller than a phone's window, so the panel scrolls — the name and the tabs above it,
+   and the buttons below, never move. Each card still keeps its own five rows and «Показать все». */
+.config-edit-panel-lists {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* «Продвинутый»: the text takes the room the sentence and the tiles leave, and scrolls inside its own frame. On
+   the smallest window a long sentence may leave less than the text's own 72px: the panel scrolls then, so the
+   tiles under it are always in reach. */
+.config-edit-panel-text {
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 /* The text that does not parse, said over the lists that stand down: a statement, not a refusal — nothing was
    attempted yet, and the sentence is the text's own. */
@@ -5820,6 +5837,7 @@ html.fsw-bare-light {
    ::-webkit-scrollbar path; the standard properties stand in for engines without it — set in Chromium they
    would switch the custom bar off. */
 .config-set-list::-webkit-scrollbar,
+.config-edit-panel-lists::-webkit-scrollbar,
 .rule-list::-webkit-scrollbar,
 .dialog::-webkit-scrollbar,
 .dialog-body::-webkit-scrollbar {
@@ -5827,6 +5845,7 @@ html.fsw-bare-light {
   height: 8px;
 }
 .config-set-list::-webkit-scrollbar-track,
+.config-edit-panel-lists::-webkit-scrollbar-track,
 .rule-list::-webkit-scrollbar-track,
 .dialog::-webkit-scrollbar-track,
 .dialog-body::-webkit-scrollbar-track {
@@ -5834,12 +5853,14 @@ html.fsw-bare-light {
 }
 /* Windows and Linux put stepper buttons at the rail's ends by default; these rails are only a thumb. */
 .config-set-list::-webkit-scrollbar-button,
+.config-edit-panel-lists::-webkit-scrollbar-button,
 .rule-list::-webkit-scrollbar-button,
 .dialog::-webkit-scrollbar-button,
 .dialog-body::-webkit-scrollbar-button {
   display: none;
 }
 .config-set-list::-webkit-scrollbar-thumb,
+.config-edit-panel-lists::-webkit-scrollbar-thumb,
 .rule-list::-webkit-scrollbar-thumb,
 .dialog::-webkit-scrollbar-thumb,
 .dialog-body::-webkit-scrollbar-thumb {
@@ -5848,12 +5869,14 @@ html.fsw-bare-light {
 }
 /* A thumb under the pointer brightens: the element's own :hover, as the thumb's pseudo-class is not matched. */
 .config-set-list:hover::-webkit-scrollbar-thumb,
+.config-edit-panel-lists:hover::-webkit-scrollbar-thumb,
 .rule-list:hover::-webkit-scrollbar-thumb,
 .dialog:hover::-webkit-scrollbar-thumb,
 .dialog-body:hover::-webkit-scrollbar-thumb {
   background: color-mix(in srgb, var(--on-surface-muted) 62%, transparent);
 }
 .config-set-list::-webkit-scrollbar-corner,
+.config-edit-panel-lists::-webkit-scrollbar-corner,
 .rule-list::-webkit-scrollbar-corner,
 .dialog::-webkit-scrollbar-corner,
 .dialog-body::-webkit-scrollbar-corner {
@@ -5861,6 +5884,7 @@ html.fsw-bare-light {
 }
 @supports not selector(::-webkit-scrollbar) {
   .config-set-list,
+  .config-edit-panel-lists,
   .rule-list,
   .dialog,
   .dialog-body {
@@ -6072,10 +6096,6 @@ html.fsw-bare-light {
     font-size: 10px;
     letter-spacing: -0.02em;
   }
-  /* The editor gives up a row of its reserve, so the tiles under it stay in reach. */
-  .config-editor {
-    --config-editor-h: clamp(120px, calc(100vh - 552px), 400px);
-  }
   .config-set {
     gap: 8px;
     padding: 8px 8px 8px 12px;
@@ -6196,6 +6216,29 @@ html.fsw-bare-light {
 /* The card's own action: 48 tall inside the card, as the phone's sheet draws it; the phone's window keeps 44. */
 .route-set-card .btn {
   min-height: 48px;
+}
+/* With the tunnel up the card's way in is off, and still read as the tonal button it is: a disabled control at
+   0.38 fades into the card's own ground and reads broken, so it keeps its ground and takes the muted ink. */
+.route-set-card .btn:disabled {
+  opacity: 1;
+  background: var(--surface-container-high);
+  color: var(--on-surface-muted);
+  cursor: default;
+}
+/* «VPN включён…»: the plate over a card or a page whose actions wait for the next connection. It is the app's
+   own informing notice — same ground, same row, same 13px — with the mark at the start of the sentence. */
+.route-locked {
+  align-items: flex-start;
+}
+.route-locked-text {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  line-height: 1.35;
+}
+.route-locked-text > svg {
+  flex: none;
+  margin-top: 1px;
 }
 .route-set-note {
   font-size: 12px;

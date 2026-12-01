@@ -12,6 +12,7 @@ import { SIMPLE_KINDS, parseRoutingLine, parseSites, routingSummary, sanitizeRou
 import { errorText } from '../lib/errors'
 import { formatDate } from '../lib/format'
 import { Dialog } from './Dialog'
+import { LOCKED_ID, RoutingLocked } from './RoutingActiveCard'
 import { RuleFields, type RuleDraft } from './ConfigRuleFields'
 import { ErrorText } from './ErrorText'
 import { Button, Icon, IconButton, type IconName } from './ui'
@@ -361,12 +362,17 @@ function ActTile({ icon, caption, label, primary, disabled, onClick }: {
  * set, and the actions that grow the list or carry it to another computer. The rules themselves are edited in the
  * one dialog: «Простой» as three lists, «Продвинутый» as the JSON they are stored as, both over one draft.
  */
-export function ConfigView({ onChanged }: {
+export function ConfigView({ onChanged, locked = false }: {
   /**
    * The rules in the file changed: anything already on screen — the chip on «Главная», the rules' own editor —
    * reads them again. Only successful writes call it; a canceled dialog and a refusal change nothing.
    */
   onChanged?: () => void
+  /**
+   * The tunnel is up: the rules reach it only on the next connection, so nothing here is written while it stands —
+   * a set is not applied by its row, and the editor's save is off. The plate at the top says why.
+   */
+  locked?: boolean
 }): React.JSX.Element {
   const [loaded, setLoaded] = useState<ConfigState | null>(null)
   const [loading, setLoading] = useState(true)
@@ -403,6 +409,8 @@ export function ConfigView({ onChanged }: {
   const [askClose, setAskClose] = useState(false)
   /** The copy tile says it copied for a moment, as the copy button of the header does. */
   const [copied, setCopied] = useState(false)
+  /** Where each tab was scrolled to: hiding a panel takes its scroll with it, and a switch has to give it back. */
+  const listsAt = useRef(0)
   const [scrollTop, setScrollTop] = useState(0)
   /** More text under the frame's bottom edge: the short fade there says «scroll», not «cut». */
   const [more, setMore] = useState(false)
@@ -410,6 +418,8 @@ export function ConfigView({ onChanged }: {
   const pane = useRef<HTMLDivElement>(null)
   /** The sets' own scroller: three rows stand in it, the rest wait under the fade. */
   const setList = useRef<HTMLUListElement>(null)
+  /** «Простой»'s own scroller: its cards outgrow the window, and the name and the tabs above it do not move. */
+  const listsPanel = useRef<HTMLDivElement>(null)
   const area = useRef<HTMLTextAreaElement>(null)
   /** Where the caret goes after a Tab has rewritten the text. */
   const caret = useRef<number | null>(null)
@@ -461,6 +471,7 @@ export function ConfigView({ onChanged }: {
   const canSave =
     editing !== null &&
     busy === null &&
+    !locked &&
     parsed.ok &&
     (editing.kind === 'default' ? dirty : editing.kind === 'set' ? true : name.trim() !== '')
 
@@ -680,6 +691,7 @@ export function ConfigView({ onChanged }: {
     setCopied(false)
     setTab('simple')
     setScrollTop(0)
+    listsAt.current = 0
     caret.current = null
     if (area.current) area.current.scrollTop = 0
   }
@@ -729,14 +741,29 @@ export function ConfigView({ onChanged }: {
     openEditor({ kind: 'new', name: nameOfFile(fileName), text: routingOf(read.text) }, true)
   }
 
-  /** One tab of the editor: both write the one draft, so the switch only changes what is on screen. */
+  /**
+   * One tab of the editor: both write the one draft, so the switch only changes what is on screen — the dialog
+   * keeps its height, and each tab keeps the place it was scrolled to. A hidden panel loses its scroll, so the
+   * one being left says where it was and the one arriving is put back there.
+   */
   const switchTab = (next: Mode): void => {
+    if (next === tab) return
+    if (tab === 'simple') listsAt.current = listsPanel.current?.scrollTop ?? 0
     setTab(next)
     if (next === 'advanced') {
-      measureMore()
+      // The panel is on screen by now: the text goes back to its line, the gutter with it.
+      requestAnimationFrame(() => {
+        const el = area.current
+        if (el) el.scrollTop = scrollTop
+        measureMore()
+      })
       return
     }
     setRulesProblem(null)
+    requestAnimationFrame(() => {
+      const el = listsPanel.current
+      if (el) el.scrollTop = listsAt.current
+    })
   }
 
   /**
@@ -808,7 +835,7 @@ export function ConfigView({ onChanged }: {
    */
   const save = (): void => {
     const editor = editing
-    if (!editor) return
+    if (!editor || locked) return
     if (!parsed.ok) {
       setRefusal({ text: parsed.error, line: parsed.line, column: parsed.column, at: text })
       return
@@ -880,6 +907,7 @@ export function ConfigView({ onChanged }: {
   }
 
   const applySet = (setName: string): void => {
+    if (locked) return
     void send('apply', () => window.awg.applyConfigProfile(setName), async () => {
       await readState()
       setNote(`Набор «${setName}» применён`)
@@ -888,6 +916,7 @@ export function ConfigView({ onChanged }: {
 
   /** «По умолчанию»: the rules stay exactly as they are, only their source changes — no set behind them. */
   const clearSet = (): void => {
+    if (locked) return
     void send('clear-set', () => window.awg.configProfileClear(), async () => {
       await readState()
     }, (p) => setProblem(p.text))
@@ -982,6 +1011,8 @@ export function ConfigView({ onChanged }: {
 
   return (
     <div ref={pane} className={`config-pane${dragging ? ' config-pane-drag' : ''}`}>
+      {/* The tunnel is up: the page still reads everything, and nothing is written until it goes. */}
+      {locked && <RoutingLocked />}
       <div className="config-top">
         <div className="config-head">
           <h2 className="config-title">Конфигурация</h2>
@@ -1015,7 +1046,8 @@ export function ConfigView({ onChanged }: {
                 <button
                   type="button"
                   className="config-set-main"
-                  disabled={busyAny || loaded?.active === null}
+                  disabled={busyAny || locked || loaded?.active === null}
+                  aria-describedby={locked ? LOCKED_ID : undefined}
                   onClick={clearSet}
                 >
                   <span className="config-set-line">
@@ -1043,7 +1075,8 @@ export function ConfigView({ onChanged }: {
                     <button
                       type="button"
                       className="config-set-main"
-                      disabled={busyAny || active}
+                      disabled={busyAny || locked || active}
+                      aria-describedby={locked ? LOCKED_ID : undefined}
                       onClick={() => applySet(profile.name)}
                     >
                       <span className="config-set-line">
@@ -1185,7 +1218,8 @@ export function ConfigView({ onChanged }: {
             </div>
 
             <div
-              className="config-edit-panel"
+              className="config-edit-panel config-edit-panel-lists"
+              ref={listsPanel}
               id="config-edit-panel-simple"
               role="tabpanel"
               aria-labelledby="config-edit-tab-simple"

@@ -925,6 +925,7 @@ export default function App(): React.JSX.Element {
                 <RoutingActiveCard
                   name={activeSet ?? ''}
                   summary={routingCountsText()}
+                  locked={connectedNow !== null}
                   onConfigure={() => setSplitConfig(true)}
                 />
               </>
@@ -941,7 +942,7 @@ export default function App(): React.JSX.Element {
               </>
             )}
           </div>
-          {splitConfig && <ConfigView onChanged={adoptConfigChange} />}
+          {splitConfig && <ConfigView locked={connectedNow !== null} onChanged={adoptConfigChange} />}
         </Dialog>
       )}
 
