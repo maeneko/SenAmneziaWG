@@ -1,5 +1,5 @@
 import { ROUTING_DEFAULTS, sanitizeRouting, type RoutingSettings } from './routingRules'
-import { ROSSIYA_APPS, ROSSIYA_SITES } from './rossiyaSet'
+import { ROSSIYA_SITES } from './rossiyaSet'
 
 /** A set that ships with the application: a name and the routing it stands for. */
 export interface BuiltinSet {
@@ -17,7 +17,7 @@ export function builtinSets(): BuiltinSet[] {
     ...ROUTING_DEFAULTS,
     name: 'Россия',
     mode: 'lists',
-    bypass: { sites: [...ROSSIYA_SITES], apps: [...ROSSIYA_APPS] },
+    bypass: { sites: [...ROSSIYA_SITES], apps: [] },
     final: 'proxy'
   })
   return routing ? [{ name: 'Россия', routing }] : []

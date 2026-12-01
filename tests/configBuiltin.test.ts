@@ -39,17 +39,18 @@ describe('the sets that come with the application', () => {
     expect(routing.block).toEqual({ sites: [] })
     const sites = (routing.bypass as { sites: string[] }).sites
     const apps = (routing.bypass as { apps: string[] }).apps
-    // The mobile application's own list: 1700 suffixes and 83 packages, and the desktop must count the same.
+    // The mobile application's own list, sites only: its 83 applications are Android packages, which a
+    // desktop rule (an executable's name) would never match, so they stay on the phone.
     expect(sites.length).toBe(1700)
-    expect(apps.length).toBe(83)
+    expect(apps).toEqual([])
     for (const site of ['gosuslugi.ru', 'sberbank.ru', 'yandex.ru', 'ozon.ru', 'vk.com', 'rzd.ru']) {
       expect(sites).toContain(`suffix:${site}`)
     }
     // Suffix lines and nothing else: no wildcards, URLs or paths, which the helper would reject.
     for (const site of sites) expect(site).toMatch(/^suffix:[\w.-]+$/)
-    expect(sites.length + apps.length).toBeLessThan(MAX_ROUTING_RULES)
+    expect(sites.length).toBeLessThan(MAX_ROUTING_RULES)
     expect(new Set(sites).size).toBe(sites.length)
-    for (const app of apps) expect(app).toMatch(/^[\w.]+$/)
+
   })
 
   it('keeps the rules the sanitizer would write, so a reload changes nothing', () => {
