@@ -5259,13 +5259,6 @@ html.fsw-bare-light {
 .config-hint {
   margin-top: -2px;
 }
-.config-head-actions {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-}
 .config-badge {
   padding: 2px 10px;
   border-radius: var(--radius-pill);
@@ -5275,7 +5268,8 @@ html.fsw-bare-light {
   font-weight: var(--weight-medium);
   white-space: nowrap;
 }
-/* «Простой» / «Продвинутый»: the routing editor's segmented pair, two tabs over one body. */
+/* «Простой» / «Продвинутый»: the routing editor's segmented pair, two tabs over the one draft. They sit inside
+   the editor's dialog, right under the name, and share its width — each half is a full target of its own. */
 .config-seg {
   margin: 2px 0 0;
 }
@@ -5285,8 +5279,9 @@ html.fsw-bare-light {
   align-items: center;
   justify-content: center;
   min-width: max-content;
+  min-height: 44px;
 }
-/* A tab's body: one column, as if its parts stood in the pane directly. */
+/* A tab's body: one column, as if its parts stood in the dialog directly. */
 .config-body {
   display: flex;
   flex-direction: column;
@@ -5295,16 +5290,18 @@ html.fsw-bare-light {
   min-height: 0;
 }
 /* The author rules above outweigh the UA sheet's, so a hidden panel is spelled out. */
-.config-body[hidden] {
+.config-body[hidden],
+.config-edit-panel[hidden] {
   display: none;
 }
 /* The editor: the numbers' rail and the text, one frame with one inside scroll each. Its height
-   follows the window, not the file — it is the page of a dialog, so the reserve counts the dialog's
-   own title and buttons. The line grid is 20px with a 10px top padding: ConfigView counts on both
-   (LINE, PAD_Y). The height is rounded down to whole lines (2px of borders + 20px of the text's own
-   padding above and below): the frame's edge meets a whole line, and no glyph is cut in half by it. */
+   follows the window, not the file — it is a dialog's page now, so the reserve counts the dialog's own
+   title and buttons, the name above the tabs and the tiles below the text. The line grid is 20px with
+   a 10px top padding: ConfigView counts on both (LINE, PAD_Y). The height is rounded down to whole
+   lines (2px of borders + 20px of the text's own padding above and below): the frame's edge meets a
+   whole line, and no glyph is cut in half by it. */
 .config-editor {
-  --config-editor-h: clamp(160px, calc(100vh - 440px), 460px);
+  --config-editor-h: clamp(160px, calc(100vh - 520px), 400px);
   display: flex;
   flex: none;
   height: var(--config-editor-h);
@@ -5316,8 +5313,8 @@ html.fsw-bare-light {
   background: var(--surface-bright);
 }
 /* The sentence of a refusal takes the room the text would have had: the buttons stay in reach. */
-.config-body:has(.config-problem) .config-editor {
-  --config-editor-h: clamp(120px, calc(100vh - 560px), 460px);
+.config-edit-panel-text:has(.config-problem) .config-editor {
+  --config-editor-h: clamp(120px, calc(100vh - 600px), 340px);
 }
 .config-editor:focus-within {
   border-color: var(--primary);
@@ -5431,12 +5428,12 @@ html.fsw-bare-light {
   opacity: 0.85;
 }
 /* ── The text's actions ──
-   Five tiles across the whole width of the page: each is the tonal square the settings rows carry with a short
+   Four tiles across the whole width of the dialog: each is the tonal square the settings rows carry with a short
    caption under it — an icon alone is a guess. Equal columns, so the row reads as one bar of actions; the filled
-   check is the page's own, the four tonal ones are what may be done beside it. */
+   check is the draft's own, the three tonal ones are what may be done beside it. */
 .config-actions {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
   width: 100%;
   min-width: 0;
@@ -5488,19 +5485,6 @@ html.fsw-bare-light {
   background: var(--surface-container-high);
   color: var(--on-surface-muted);
 }
-/* A row that has nothing to do — «Откатить» with the text as it came — keeps its place and its size and only
-   reads quieter: the title fades, the square loses its tonal ground. Fading the whole row would look broken. */
-.config-act:disabled {
-  opacity: 1;
-  cursor: default;
-}
-.config-act:disabled .config-act-title {
-  color: var(--on-surface-muted);
-}
-.config-act:disabled .config-act-square {
-  background: var(--surface-container-high);
-  color: var(--on-surface-muted);
-}
 /* «Сохранено в …»: the path is held to one line and cut, its whole length in the title. */
 .config-note {
   display: flex;
@@ -5517,65 +5501,53 @@ html.fsw-bare-light {
 .config-note-text {
   flex: none;
 }
-.config-path {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--on-surface);
-  font-family: var(--font-mono);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* ── «Простой»: the rules that are in force, and the way into their editor ──
-   The tabs and the pencil share one row, so the pencil keeps its place whether the card stands under it or not.
-   The card itself is only what the rules hold, and the whole of it is the way into the editor; with nothing to
-   say there is no card at all, and the sets follow the tabs. */
-.config-tabs {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-.config-tabs .config-seg {
-  flex: 1 1 auto;
-  min-width: 0;
-  margin: 0;
-}
-/* The way in: the set rows' square, tone and corners, so it reads as the same kind of action as their pencil. */
-.config-rules-edit {
-  flex: none;
-  border-radius: var(--radius-inner);
-  background: var(--secondary-container);
-  color: var(--on-secondary-container);
-}
-/* The card that used to summarise the rules is gone: the sets and the plus on the tab row are the tab's content. */
+/* The card that used to summarise the rules is gone: the sets are the whole page under its title. */
 .config-section-title {
   font-size: 15px;
   font-weight: var(--weight-medium);
 }
-/* ── The rules' own dialog ──
-   The fields, one under another, with the list's own height: three lines from the start and up to six before it
-   scrolls. `field-sizing` grows it with what is typed; a browser without it keeps the three rows and scrolls on. */
-.config-rule-form {
+/* ── The editor's dialog ──
+   The name, the two tabs and the one draft under them, with the body taking the scroll — the title and the
+   «Отмена» stay where they were, so the way out is never below the fold. */
+.config-edit {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
 }
-/* The editor outgrows a phone's window once the file's lines and their notes are in it: the fields take the
-   scroll, the title and the pair «Отменить/Применить» stay where they were. */
-.dialog:has(.config-rule-form) {
+.dialog:has(.config-edit) {
   overflow: hidden;
 }
-.dialog:has(.config-rule-form) .dialog-step {
+.dialog:has(.config-edit) .dialog-step {
   flex: 1;
   min-height: 0;
 }
-.dialog:has(.config-rule-form) .dialog-body {
+.dialog:has(.config-edit) .dialog-body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
 }
-.config-rule-form .field-label,
-.config-create-form .field-label {
+/* One tab's body: a column of its own parts, as if they stood in the dialog directly. */
+.config-edit-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+/* The text that does not parse, said over the lists that stand down: a statement, not a refusal — nothing was
+   attempted yet, and the sentence is the text's own. */
+.config-edit-soft {
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--on-surface-muted);
+}
+/* «изменено»: the draft differs from what the editor opened on — one chip over the text, as the page had it. */
+.config-edit-status {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: -6px;
+}
+.config-edit .field-label {
   font-size: 13px;
   font-weight: var(--weight-medium);
   color: var(--on-surface);
@@ -5800,7 +5772,7 @@ html.fsw-bare-light {
   }
 }
 /* A set's name: one line in the lists' own inset and corners, so the dialog reads as a single form. */
-.config-rule-name {
+.config-edit-name {
   flex: none;
   min-width: 0;
   height: 40px;
@@ -5808,68 +5780,9 @@ html.fsw-bare-light {
   border-radius: var(--radius-inner);
   font-size: 14px;
 }
-/* Its refusal belongs to that field: the gap above it is the dialog's, the one below is the lists'. */
-.config-rule-name-error {
+/* Its refusal belongs to that field: the gap above it is the dialog's, the one below is the tabs'. */
+.config-edit-name-error {
   margin-top: -6px;
-}
-/* ── The file: a settings row of its own ──
-   As «Обои» in the settings: the name and its line on the left, the tonal square on the right. The row itself is
-   the action — the square is its picture, so nothing interactive sits inside a control, and the keyboard's focus
-   lands on the row (its 2px primary outline is the page's own). */
-.config-act-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.config-act {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  min-height: 64px;
-  padding: 10px 10px 10px 16px;
-  border: 0;
-  border-radius: var(--radius-inner);
-  background: var(--surface-container);
-  color: var(--on-surface);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 140ms linear;
-}
-.config-act:not(:disabled):hover {
-  background: var(--surface-container-high);
-}
-.config-act-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.config-act-title {
-  font-size: 16px;
-  font-weight: var(--weight-medium);
-}
-.config-act-hint {
-  font-size: 13px;
-  color: var(--on-surface-muted);
-}
-/* The square of «Обои»' button: tonal ground, the lists' corners, and never squeezed by the line beside it. */
-.config-act-square {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: var(--touch);
-  height: var(--touch);
-  border-radius: var(--radius-inner);
-  background: var(--secondary-container);
-  color: var(--on-secondary-container);
-}
-@media (prefers-reduced-motion: reduce) {
-  .config-act {
-    transition: none;
-  }
 }
 /* ── The named sets ── */
 .config-empty {
@@ -6090,58 +6003,60 @@ html.fsw-bare-light {
 .config-set-actions .icon-btn-danger {
   color: var(--danger-text);
 }
-/* The new set's dialog: the name and the lists in one column, with the dialog's body taking the scroll — the
-   same shape as the rules' editor — and its pair across the width, half each. */
-.config-create-form {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-.dialog:has(.config-create-form) {
-  overflow: hidden;
-}
-.dialog:has(.config-create-form) .dialog-step {
-  flex: 1;
-  min-height: 0;
-}
-.dialog:has(.config-create-form) .dialog-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-}
-.dialog:has(.config-create-form) .dialog-actions .btn {
-  flex: 1 1 0;
-  min-width: 0;
-}
-/* «Создать набор»: the card's one action, taller and with a larger mark — with or without sets it is how the
-   list grows. Tonal on purpose — «Готово» is the dialog's principal action. It stands in the rows' own column:
-   the list keeps its 4px inline padding and its scrollbar lane, so the button takes both as margins
+/* «Создать набор» and the file's square beside it, one row under the sets: they stand in the rows' own column —
+   the list keeps its 4px inline padding and its scrollbar lane, so the foot takes both as its margins
    (`--sets-bar` is that lane, measured — 0 where scrollbars float over the content). */
-.config-create-set {
-  align-self: stretch;
-  width: auto;
-  min-height: 48px;
+.config-sets-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-inline: 4px calc(4px + var(--sets-bar, 0px));
+  min-width: 0;
+}
+/* «Создать набор»: the page's own action, taller and with a larger mark, taking what the square leaves — with or
+   without sets it is how the list grows. Its words never wrap: the row would only grow, and the label is short
+   enough for the narrowest window. Tonal on purpose — «Готово» is the dialog's principal action. */
+.config-create-set {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 48px;
   padding: 0 20px;
   border-radius: var(--radius-inner);
   font-size: 16px;
+  white-space: nowrap;
 }
 .config-create-set svg {
   width: 22px;
   height: 22px;
 }
+/* «Импортировать…»: the quiet way in from a file, as a square of the row's height. It changes nothing by
+   itself — the file only fills a new set's draft. */
+.config-import {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-inner);
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
 /* The narrow window: the editor is the whole width, and a set's actions drop under its name instead of
    squeezing it. */
 @media (max-width: 479px) {
-  /* The card's action keeps the full width, a step shorter and a step smaller. */
+  /* The page's action keeps the full width, a step shorter and a step smaller; the square beside it stays a
+     full 44 — it is a target of its own, not a mark inside a row. */
+  .config-sets-foot {
+    gap: 6px;
+  }
   .config-create-set {
     min-height: 44px;
     font-size: 15px;
   }
-  /* The five tiles give up a little: 36px squares, a 10px caption and a 4px gap. «Применить» is the widest of
-     the five and the pane is 278px here — at 10px with a hair of tracking every caption still fits its column
-     whole, and the row stays one line across the width. */
+  .config-import {
+    width: 44px;
+    height: 44px;
+  }
+  /* The four tiles give up a little: 36px squares, a 10px caption and a 4px gap. «Копировать» is the longest
+     caption and still fits its column whole, and the row stays one line across the width. */
   .config-actions {
     gap: 4px;
   }
@@ -6157,43 +6072,13 @@ html.fsw-bare-light {
     font-size: 10px;
     letter-spacing: -0.02em;
   }
-  /* One row more than the reserve counts on: the editor gives it back, so the actions stay in reach. */
+  /* The editor gives up a row of its reserve, so the tiles under it stay in reach. */
   .config-editor {
-    --config-editor-h: clamp(140px, calc(100vh - 496px), 460px);
-  }
-  /* A line about what just happened — a refusal or «Применено» — takes the room the static hint had: at this
-     width the result and the actions matter more than the description of the page. */
-  .config-pane:has(#config-panel-advanced:not([hidden]) :is(.config-problem, .config-note)) .config-hint {
-    display: none;
+    --config-editor-h: clamp(120px, calc(100vh - 552px), 400px);
   }
   .config-set {
     gap: 8px;
     padding: 8px 8px 8px 12px;
-  }
-  /* The card gives up a little of its inset; the pencil is the set rows' 36px square at this width. */
-  .config-rules {
-    padding: 10px 12px 10px 14px;
-  }
-  .config-rules-edit {
-    width: 36px;
-    height: 36px;
-    border-radius: 12px;
-  }
-  /* The rules' dialog: its pair shares the width, and drops to a column when the two words no longer fit. */
-  .dialog:has(.config-rule-form) .dialog-actions .btn {
-    flex: 1 1 auto;
-  }
-  /* The file's rows and their squares, at the 36px the sets' actions take here: the line beside a square still
-     has the width of a phone to wrap in, and the square keeps its size. */
-  .config-act {
-    min-height: 56px;
-    gap: 8px;
-    padding: 8px 8px 8px 12px;
-  }
-  .config-act-square {
-    width: 36px;
-    height: 36px;
-    border-radius: 12px;
   }
   /* The lists' own squares: the «+» and each row's ✕ take the 36px the sets' actions take here. */
   .rule-card {
@@ -6207,9 +6092,6 @@ html.fsw-bare-light {
     width: 36px;
     height: 36px;
     border-radius: 12px;
-  }
-  .config-act-title {
-    font-size: 15px;
   }
   .config-set-name {
     font-size: 15px;

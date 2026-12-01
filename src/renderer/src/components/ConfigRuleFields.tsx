@@ -368,24 +368,3 @@ export function RuleFields({ idPrefix, rules, showBlock, disabled, onChange }: {
     </>
   )
 }
-
-/** «Загрузить файл» as a row of the settings, as «Обои» stands in them: the square is its picture. */
-export function RulesFileRow({ onLoad, disabled }: { onLoad: () => void; disabled: boolean }): React.JSX.Element {
-  return (
-    <button
-      type="button"
-      className="config-act"
-      onClick={onLoad}
-      disabled={disabled}
-      aria-label="Загрузить файл"
-    >
-      <span className="config-act-text">
-        <span className="config-act-title">Загрузить файл</span>
-        <span className="config-act-hint">Правила маршрутизации из .json</span>
-      </span>
-      <span className="config-act-square" aria-hidden="true">
-        <Icon name="download" />
-      </span>
-    </button>
-  )
-}

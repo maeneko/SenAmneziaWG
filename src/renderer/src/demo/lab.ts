@@ -1150,7 +1150,9 @@ const api: AwgApi = {
     foreground: '#d6e2ee',
     colors: ['#0f1a24', '#c4586b', '#5fae8a', '#d9b45f', '#5a8fd6', '#a371d1', '#4fb3c4', '#d6e2ee', '#506070', '#e07a8c', '#7fcfa8', '#f0cc7a', '#7aaaf0', '#bf92ee', '#74cddb', '#ffffff']
   }),
-  getUiSettings: async () => ui,
+  // The settings file is one file, as main keeps it: the routing the window reads is the `routing` the config
+  // service writes, so a set applied in «Конфигурация» is what the next read brings back.
+  getUiSettings: async () => ({ ...ui, routing: (configSettings.routing as UiSettings['routing'] | undefined) ?? ui.routing }),
   // «Настройки → Конфигурация»: the settings file in memory, the sets beside it, and a refusal the panel can ask for.
   // The set the rules in force came from, as the real main process keeps it: none while the sets are empty.
   configActive: async () => (configSets.length ? configActive : null),
@@ -1309,6 +1311,8 @@ const api: AwgApi = {
   },
   setUiSettings: async (patch) => {
     ui = { ...ui, ...patch }
+    // A `routing` written from the window is written into the same file the config service reads.
+    if (patch.routing) configSettings = { ...configSettings, routing: patch.routing }
     if (patch.theme && patch.theme !== appTheme) {
       appTheme = patch.theme
       applyTheme()
@@ -1475,18 +1479,14 @@ const control: LabControl = {
   serverNotice: (kind) => void onServer.push(kind),
   addLogs: pushLogs,
   logError,
-  routeConfig(tab) {
-    // The chip, then the dialog's «Конфигурация», then the tab — all as a person does it, and only when
+  routeConfig() {
+    // The chip, then the dialog's «Конфигурация» — all as a person does it, and only while
     // the page has painted that far; the page may still be on its first frame.
     const at = Date.now()
     const step = (): void => {
       const dialog = document.querySelector('.scrim-dialog')
-      const tabButton = tab === null ? null : document.querySelector<HTMLElement>(`#config-tab-${tab}`)
-      // The config page is on screen: the tab named is picked, if one was; with none, the app's own stays.
-      if (dialog && document.querySelector('#config-tab-simple')) {
-        if (tabButton && tabButton.getAttribute('aria-selected') !== 'true') tabButton.click()
-        return
-      }
+      // The configuration page is on screen: the chip and the button have done their work.
+      if (dialog && dialog.querySelector('.config-pane')) return
       if (dialog) {
         const open = [...dialog.querySelectorAll<HTMLElement>('.dialog-actions .btn')].find(
           (b) => b.textContent?.trim() === 'Конфигурация'

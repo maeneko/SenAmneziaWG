@@ -103,9 +103,7 @@ const setupPreview = (): SetupPreview | null => {
   }
 }
 let setupLoaded = false
-/** The configuration tab the next page should open on, once it has loaded. */
-let pendingConfigTab: 'simple' | 'advanced' | null = null
-/** The next page should open «Маршрутизация → Конфигурация»; the tab may be left to the app. */
+/** The next page should open «Маршрутизация → Конфигурация». */
 let pendingConfigSection = false
 let live: { state: AppState | null; update: UpdateState | null } = { state: null, update: null }
 let traffic: LabTraffic = 'some'
@@ -194,10 +192,8 @@ window.addEventListener('message', (e: MessageEvent) => {
   })
   syncAll()
   if (pendingConfigSection) {
-    const tab = pendingConfigTab
     pendingConfigSection = false
-    pendingConfigTab = null
-    control.routeConfig(tab)
+    control.routeConfig()
   }
   // The plate waits a beat: the page registers its own listeners after its first paint, and the warning it keeps in
   // its state (the routing rules) would be lost if raised before them.
@@ -662,13 +658,10 @@ const current = (): { id: string; name: string; status: string; sub?: AppState['
 {
   const s = section(
     'Конфигурация',
-    '«Маршрутизация → Конфигурация»: диалог открывается на главной, его кнопка «Конфигурация» ведёт на страницу правил — «Простой» с наборами, «Продвинутый» с JSON. Восемь наборов — это прокрутка внутри списка: три строки в окне, остальные ниже. Наборы и длину правил видно после перезапуска страницы — они меняются здесь же.',
+    '«Маршрутизация → Конфигурация»: диалог открывается на главной, его кнопка «Конфигурация» ведёт на страницу наборов — «По умолчанию», затем сохранённые. Восемь наборов — это прокрутка внутри списка: три строки в окне, остальные ниже. Наборы и длину правил видно после перезапуска страницы — они меняются здесь же.',
     'app'
   )
-  /* No tab: the section opens on the tab the app itself keeps for the session («Простой» until the person
-     moves to the text). A tab named here is clicked after the page has painted, as a person would. */
-  const openConfig = (tab: 'simple' | 'advanced' | null = null): void => {
-    pendingConfigTab = tab
+  const openConfig = (): void => {
     pendingConfigSection = true
     try {
       localStorage.setItem('awg:view', 'tunnels')
@@ -677,7 +670,6 @@ const current = (): { id: string; name: string; status: string; sub?: AppState['
     }
     open()
   }
-  row(s, 'Вкладка', button('Простой', () => openConfig('simple')), button('Продвинутый', () => openConfig('advanced')))
   row(s, 'Применить', ...cfgSeg('configApply', [['ok', 'Примет'], ['error', 'Ошибка разбора']]))
   row(s, 'Экспорт', ...cfgSeg('configExport', [['ok', 'Сохранит'], ['cancel', 'Отмена в диалоге']]))
   row(s, 'Загрузить файл', ...cfgSeg('configLoadFile', [['ok', 'Отдаст текст'], ['cancel', 'Отмена в диалоге'], ['error', 'Ошибка разбора']]))
@@ -690,7 +682,7 @@ const current = (): { id: string; name: string; status: string; sub?: AppState['
       (v) => {
         saved.cfg.configProfiles = v
         save()
-        openConfig('simple')
+        openConfig()
       }
     )
   )
@@ -703,7 +695,7 @@ const current = (): { id: string; name: string; status: string; sub?: AppState['
       (on) => {
         saved.cfg.configLong = on
         save()
-        openConfig('advanced')
+        openConfig()
       }
     )
   )
@@ -712,11 +704,11 @@ const current = (): { id: string; name: string; status: string; sub?: AppState['
     el(
       'p',
       { className: 'hint' },
-      '«Ошибка разбора» — ответ на «Применить» во вкладке «Продвинутый»: строка 4, символ 3, и эта строка подсвечена в редакторе. ' +
-        'Сломанный текст, введённый руками, даёт ту же ошибку с настоящим местом. «Отмена в диалоге» — тишина: ' +
-        'ни строки, ни ошибки. «Загрузить файл» — что ответит диалог выбора файла: в «Продвинутом» текст в редакторе ' +
-        'как черновик, в «Простом» — списки в полях; отмена или та же ошибка разбора; дроп файла на страницу ' +
-        'проверяется руками.'
+      '«Ошибка разбора» — ответ на «Применить» в «Продвинутом» редактора правил по умолчанию: строка 4, символ 3, ' +
+        'и эта строка подсвечена в редакторе. Сломанный текст, введённый руками, даёт ту же ошибку с настоящим ' +
+        'местом. «Отмена в диалоге» — тишина: ни строки, ни ошибки. «Загрузить файл» — что ответит диалог выбора ' +
+        'файла: в «Продвинутом» текст в редакторе как черновик, в «Простом» — списки в полях; отмена или та же ' +
+        'ошибка разбора; дроп файла на страницу открывает «Новый набор» — проверяется руками.'
     )
   )
 }

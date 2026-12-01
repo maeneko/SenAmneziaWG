@@ -103,13 +103,14 @@ export interface LabConfig {
   /** The top-up request when the balance lacks: the admin stays silent, confirms in 6 s, or the request fails. */
   topup: 'ok' | 'approve' | 'error'
   /**
-   * «Настройки → Конфигурация»: what «Применить» answers (a refusal names line 4, column 3), how many sets
-   * the file has beside «Ответы на действия», and whether the file is long enough to scroll in the editor.
-   * The last two need the page opened again. Eight sets fill the list past its three rows, so it scrolls.
+   * «Маршрутизация → Конфигурация»: what «Применить» in the rules' editor answers (a refusal names line 4,
+   * column 3), how many sets the page has beside «Ответы на действия», and whether the rules are long enough to
+   * scroll in the editor. The last two need the page opened again. Eight sets fill the list past its three rows,
+   * so it scrolls.
    */
   configApply: 'ok' | 'error'
   configExport: 'ok' | 'cancel'
-  /** «Загрузить файл…»: the file comes back as a draft, the dialog is closed, or the file is refused. */
+  /** «Файл…» and «Импортировать…»: the file comes back as a draft, the dialog is closed, or it is refused. */
   configLoadFile: 'ok' | 'cancel' | 'error'
   configProfiles: number
   configLong: boolean
@@ -201,8 +202,8 @@ export interface LabControl {
   addLogs(count: number, level?: 'info' | 'warn' | 'error'): void
   /** A catalog error's journal line, «[КОД] текст», as the main process would write it. */
   logError(code: ErrorCode): void
-  /** «Маршрутизация → Конфигурация»: open the dialog's file page and pick a tab, as a person would. */
-  routeConfig(tab: 'simple' | 'advanced' | null): void
+  /** «Маршрутизация → Конфигурация»: open the dialog's sets page and leave the rest to the person. */
+  routeConfig(): void
   streamLogs(on: boolean): void
   setTheme(theme: LabTheme): void
   onChange(cb: (state: AppState, update: UpdateState) => void): () => void

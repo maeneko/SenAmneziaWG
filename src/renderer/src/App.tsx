@@ -7,7 +7,7 @@ import { LogsView } from './components/LogsView'
 import { Brand } from './components/Brand'
 import { RemoveScreen } from './components/RemoveScreen'
 import { SettingsTabs, SettingsView } from './components/SettingsView'
-import { ConfigView, type ConfigViewMode } from './components/ConfigView'
+import { ConfigView } from './components/ConfigView'
 import { Welcome } from './components/Welcome'
 import { BottomNav, type View } from './components/BottomNav'
 import { KeyView } from './components/KeyView'
@@ -40,7 +40,7 @@ import { AutoCleanup, type CleanupPhase } from './lib/autoCleanup'
 import { syncDevices } from './lib/keyDevices'
 import { syncProfiles } from './lib/profiles'
 import type { PingModel } from './lib/ping'
-import { routingKey, routingSummary, sanitizeRouting } from '@shared/routingRules'
+import { routingKey, routingSummary } from '@shared/routingRules'
 import { readSettingsTab, writeSettingsTab, type SettingsTab } from './lib/settingsTab'
 import { Wallpaper } from './components/Wallpaper'
 import { UiModeContext } from './components/ui'
@@ -103,7 +103,7 @@ export default function App(): React.JSX.Element {
   const narrow = layout === 'narrow'
   const { entries: logEntries, clear: clearLogs } = useLogs()
   const notices = useNotices()
-  const [ui, setUi, uiReady] = useUiSettings()
+  const [ui, setUi, uiReady, reloadUi] = useUiSettings()
   // The «Ключ» tab opens on the devices already known, so they are fetched before it is first opened.
   const subIds = state?.subscriptions.map((s) => s.id).join('\n')
   useEffect(() => {
@@ -168,9 +168,11 @@ export default function App(): React.JSX.Element {
   const [splitConfig, setSplitConfig] = useState(false)
   /** The set the rules in force came from: the chip under the ring says so, and goes when there is none. */
   const [activeSet, setActiveSet] = useState<string | null>(null)
-  /** The page's tab, kept while the app runs: «Простой» until the person moves to the text, and that one after. */
-  const [configMode, setConfigMode] = useState<ConfigViewMode>('simple')
-  // «Набор: …»: read on the way in, and again whenever the rules change or the dialog closes on new ones.
+  /** Raised by «Конфигурация» whenever it changed the rules: the rules' own editor starts afresh on them, and the
+   *  set behind them is read again even when two sets hold the same rules. */
+  const [routingRev, setRoutingRev] = useState(0)
+  // «Набор: …»: read on the way in, and again whenever the rules change or the dialog closes on new ones. The
+  // revision stands for «the file changed» as well: two sets may hold the same rules, and the name still moved.
   useEffect(() => {
     let alive = true
     void window.awg.configActive().then(
@@ -180,7 +182,7 @@ export default function App(): React.JSX.Element {
     return () => {
       alive = false
     }
-  }, [ui.routing, splitOpen])
+  }, [ui.routing, splitOpen, routingRev])
   /** The chip's name field: its tooltip says the whole name only while the name has to be cut. */
   const chipName = useRef<HTMLSpanElement>(null)
   const [chipNameCut, setChipNameCut] = useState(false)
@@ -197,8 +199,6 @@ export default function App(): React.JSX.Element {
     observer.observe(el)
     return () => observer.disconnect()
   }, [activeSet, ui.routing])
-  /** Raised when the rules come back from the file page: the rules' own editor starts afresh on them. */
-  const [routingRev, setRoutingRev] = useState(0)
   const [splitStale, setSplitStale] = useState(false)
   const splitAtOpen = useRef('')
   const connectedNow = state?.activeId ?? null
@@ -501,15 +501,13 @@ export default function App(): React.JSX.Element {
     setSplitConfig(false)
     setSplitOpen(true)
   }
-  /* The rules' own text, applied from the dialog's file page: the page's lists read the new `routing` at once,
-     without a restart and without a second write of our own (the page writes, this mirrors it). */
-  // A plain function, not a hook: it stands below the early returns, where hooks may not be declared.
-  // The rules' editor keeps its own draft while the dialog stands, so a change made in the file is handed to
-  // it as a new mount — otherwise it would go on showing the rules it opened with.
-  const adoptRouting = (routing: unknown): void => {
-    const clean = sanitizeRouting(routing)
-    if (!clean || routingKey(clean) === routingKey(ui.routing)) return
-    setUi({ routing: clean })
+  /* The rules changed in «Конфигурация»: they were written by the main process, so the window reads the file
+     again rather than applying anything itself. The revision goes up too — the chip's set is read on it (two sets
+     may hold the same rules and still be different names), and the rules' editor starts afresh on what it would
+     otherwise go on showing the rules it opened with. A plain function, not a hook: it stands below the early
+     returns, where hooks may not be declared. */
+  const adoptConfigChange = (): void => {
+    void reloadUi()
     setRoutingRev((n) => n + 1)
   }
   const closeSplit = (): void => {
@@ -943,7 +941,7 @@ export default function App(): React.JSX.Element {
               </>
             )}
           </div>
-          {splitConfig && <ConfigView initialMode={configMode} onModeChange={setConfigMode} onRouting={adoptRouting} />}
+          {splitConfig && <ConfigView onChanged={adoptConfigChange} />}
         </Dialog>
       )}
 

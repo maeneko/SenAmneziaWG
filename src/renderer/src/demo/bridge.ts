@@ -340,8 +340,13 @@ const api: AwgApi = {
     foreground: '#d6e2ee',
     colors: ['#0f1a24', '#c4586b', '#5fae8a', '#d9b45f', '#5a8fd6', '#a371d1', '#4fb3c4', '#d6e2ee', '#506070', '#e07a8c', '#7fcfa8', '#f0cc7a', '#7aaaf0', '#bf92ee', '#74cddb', '#ffffff']
   }),
-  getUiSettings: async () => ui,
-  setUiSettings: async (patch) => (ui = { ...ui, ...patch }),
+  // One file, as main keeps it: the routing the window reads is the one the config service writes.
+  getUiSettings: async () => ({ ...ui, routing: (configSettings.routing as UiSettings['routing'] | undefined) ?? ui.routing }),
+  setUiSettings: async (patch) => {
+    ui = { ...ui, ...patch }
+    if (patch.routing) configSettings = { ...configSettings, routing: patch.routing }
+    return ui
+  },
   // «Настройки → Конфигурация»: the settings file, the sets beside it, and the one exported file.
   // The set the rules in force came from, as the real main process keeps it: none while the sets are empty.
   configActive: async () => (configSets.length ? configActive : null),
