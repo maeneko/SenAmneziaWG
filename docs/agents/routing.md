@@ -45,8 +45,9 @@ Stored next to the app's settings in `app.getPath('userData')/routing-profiles.j
 
 - **Built-in set.** On the first start, when `routing-profiles.json` does not exist yet,
   `ensureBuiltins()` (`src/main/config/builtin.ts`, called from `index.ts` next to `new ConfigService`) writes
-  «Россия»: `mode: 'lists'`, `final: 'proxy'`, `bypass.sites` = 97 Russian domains from
-  `src/shared/builtinSets.ts` (government, banks, shops, media, telecom, travel — suffixes, no wildcards).
+  «Россия»: `mode: 'lists'`, `final: 'proxy'`, `bypass.sites` = 1700 `suffix:` lines and `bypass.apps` = 83
+  packages, taken verbatim from the mobile application's `assets/routing/rossiya.json` and generated into
+  `src/shared/rossiyaSet.ts` (the builder itself is `src/shared/builtinSets.ts`; regenerate rather than edit).
   `active` stays `null`, so the routing in force is still «По умолчанию». Only a *missing file* is seeded: a set
   the person deleted or renamed stays that way. The lab builds the same first row from `builtinSets()`.
 - `active` is the name of the set in force, or `null`. `null` is the «По умолчанию» row the person sees first:
