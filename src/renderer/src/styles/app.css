@@ -6253,3 +6253,85 @@ html.fsw-bare-light {
 .route-rules[hidden] {
   display: none;
 }
+
+/* ── The set in force: the dialog's other face ──
+   While a saved set is what the rules are, the editor has nothing of its own to show — a line typed there would
+   leave the set behind. The set stands as one card instead, as the phone's sheet draws it: its mark and name,
+   what its rules count as, the way into «Конфигурация», and the sentence that says so under that button. */
+.route-set-lead {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--on-surface-muted);
+}
+.route-set-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 16px;
+  border-radius: var(--radius-card);
+  background: var(--surface-container);
+}
+.route-set-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+/* The mark: a tonal disc, the accent's own container roles, at 44 and 40 on a phone's window. */
+.route-set-mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+.route-set-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+/* A long set name is cut with an ellipsis and keeps its whole self in the tooltip; the line under it wraps to a
+   second line instead of being cut, so the count is never half a number. */
+.route-set-name {
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: var(--weight-medium);
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.route-set-meta {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--on-surface-muted);
+  overflow-wrap: anywhere;
+}
+/* The card's own action: 48 tall inside the card, as the phone's sheet draws it; the phone's window keeps 44. */
+.route-set-card .btn {
+  min-height: 48px;
+}
+.route-set-note {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--on-surface-muted);
+}
+@media (max-width: 479px) {
+  .route-set-card .btn {
+    min-height: var(--touch);
+  }
+  .route-set-mark {
+    width: 40px;
+    height: 40px;
+  }
+}
+/* The card is one sentence wide and wants a line of its own where the window can give it: the dialog opens a
+   little wider while the card is what it shows, and keeps its 480 everywhere else. The file page beside the
+   card keeps the usual width — a hidden card still sits in the page, so the page asks for it by name. */
+.app-wide .dialog:has(.route-rules:not([hidden]) .route-set-card) {
+  width: min(660px, 100%);
+}

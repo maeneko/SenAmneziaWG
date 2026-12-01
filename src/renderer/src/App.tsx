@@ -14,6 +14,7 @@ import { KeyView } from './components/KeyView'
 import { ProfileView } from './components/ProfileView'
 import { Notices, useNotices } from './components/Notices'
 import { RoutingEditor, useRoutingOptions } from './components/RoutingEditor'
+import { RoutingActiveCard } from './components/RoutingActiveCard'
 import { UpdatePill, useUpdateState } from './components/UpdateCard'
 import { ErrorText } from './components/ErrorText'
 import {
@@ -34,6 +35,7 @@ import { useLayoutMode } from './hooks/useLayoutMode'
 import { useLogs } from './hooks/useLogs'
 import { useUiSettings } from './hooks/useUiSettings'
 import { errorText } from './lib/errors'
+import { pluralApps, pluralSites } from './lib/format'
 import { AutoCleanup, type CleanupPhase } from './lib/autoCleanup'
 import { syncDevices } from './lib/keyDevices'
 import { syncProfiles } from './lib/profiles'
@@ -482,6 +484,18 @@ export default function App(): React.JSX.Element {
   const routing = routingSummary(ui.routing, routingOptions?.caps)
   /** The chip names its set while that set's rules are the ones in force — and says what the rules do otherwise. */
   const showSet = activeSet !== null && activeSet !== ''
+  /* The card's one line: what the rules in force count as — «1700 сайтов · 83 приложения», each list that has
+     something in it. Lists empty (a simple set, the defaults): the rules say what they do instead of «0 сайтов». */
+  const routingCountsText = (): string => {
+    const sites =
+      ui.routing.through.sites.length + ui.routing.bypass.sites.length + ui.routing.block.sites.length
+    const apps = ui.routing.through.apps.length + ui.routing.bypass.apps.length
+    if (!sites && !apps) return routing.text
+    const parts: string[] = []
+    if (sites) parts.push(pluralSites(sites))
+    if (apps) parts.push(pluralApps(apps))
+    return parts.join(' · ')
+  }
   const openSplit = (): void => {
     splitAtOpen.current = routingKey(ui.routing)
     setSplitConfig(false)
@@ -880,13 +894,17 @@ export default function App(): React.JSX.Element {
           }}
           actions={
             <>
-              <Button
-                variant="text"
-                icon={splitConfig ? 'back' : 'logs'}
-                onClick={() => setSplitConfig(!splitConfig)}
-              >
-                {splitConfig ? 'К правилам' : 'Конфигурация'}
-              </Button>
+              {/* The card carries «Конфигурация» while a set is in force: one way in, not two. The file page is
+                  its own page and keeps the way back. */}
+              {(!showSet || splitConfig) && (
+                <Button
+                  variant="text"
+                  icon={splitConfig ? 'back' : 'logs'}
+                  onClick={() => setSplitConfig(!splitConfig)}
+                >
+                  {splitConfig ? 'К правилам' : 'Конфигурация'}
+                </Button>
+              )}
               <Button
                 variant="tonal"
                 onClick={() => {
@@ -899,16 +917,31 @@ export default function App(): React.JSX.Element {
             </>
           }
         >
-          {/* The rules keep their own state while the file page stands: the page is hidden, not unmounted. */}
+          {/* The rules keep their own state while the file page stands: the page is hidden, not unmounted.
+              A set in force takes the editor's place: its card stands where the rules were, and the way into
+              «Конфигурация» — where a set is changed — is the card's own button. */}
           <div className="route-rules" hidden={splitConfig}>
-            <p className="hint">Что через VPN, что напрямую, что не открывается. Применится при следующем подключении; открытые сайты перезагрузите.</p>
-            <RoutingEditor
-              key={routingRev}
-              settings={ui}
-              onChange={setUi}
-              idPrefix="home-routing"
-              caps={routingOptions?.caps ?? { process: false, ruleset: false }}
-            />
+            {showSet ? (
+              <>
+                <p className="route-set-lead">Какие сайты и приложения идут через VPN, а какие напрямую.</p>
+                <RoutingActiveCard
+                  name={activeSet ?? ''}
+                  summary={routingCountsText()}
+                  onConfigure={() => setSplitConfig(true)}
+                />
+              </>
+            ) : (
+              <>
+                <p className="hint">Что через VPN, что напрямую, что не открывается. Применится при следующем подключении; открытые сайты перезагрузите.</p>
+                <RoutingEditor
+                  key={routingRev}
+                  settings={ui}
+                  onChange={setUi}
+                  idPrefix="home-routing"
+                  caps={routingOptions?.caps ?? { process: false, ruleset: false }}
+                />
+              </>
+            )}
           </div>
           {splitConfig && <ConfigView initialMode={configMode} onModeChange={setConfigMode} onRouting={adoptRouting} />}
         </Dialog>
